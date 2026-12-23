@@ -1592,6 +1592,40 @@ struct BackupTests {
         await restored.close()
     }
 
+    @Test func aBackupKeepsTheDollarsAndTheirConversions() async throws {
+        let key = randomKey()
+        let (database, directory) = try makeDatabase(key: key)
+        defer { removeTemporaryDirectory(directory) }
+        let today = civilDate("2026-10-24")
+        let day = civilDate("2026-10-20")
+        let id = try await database.saveInvoice(
+            Invoice.fixture(
+                currency: .usd,
+                payment: Payment.fixture(
+                    on: "2026-10-15", conversion: .cnbDaily,
+                    rate: storedRate("USD", "21.359", declaredOn: "2026-10-15"))))
+        try await database.setKeptInUSD(true, invoiceID: id, today: today)
+        let shown = try await database.usdLedger(through: today).draw(100_000, on: day)
+        _ = try await database.recordUsdConversion(of: 100_000, on: day, shown: shown, today: today)
+        let ledger = try await database.usdLedger(through: today)
+        #expect(ledger.conversions.map(\.amountMinor) == [100_000])
+        #expect(ledger.holdings.map(\.isKept) == [true])
+        let (keys, _) = try BackupFixtures.keys(for: key)
+        let service = BackupService(
+            backupsDirectory: directory.appending(path: "Backups", directoryHint: .isDirectory),
+            clock: ManualClock(BackupFixtures.localDate(2026, 10, 24, 12, 0, 0)), appVersion: "1.0",
+            deviceName: BackupFixtures.deviceName
+        )
+
+        let backup = try await service.makeBackup(database: database, key: key, keys: keys)
+
+        let extracted = directory.appending(path: "extracted.sqlite")
+        try BackupFormat.extractDatabase(from: backup.url, to: extracted)
+        let restored = try Database(fileURL: extracted, key: key)
+        #expect(try await restored.usdLedger(through: today) == ledger)
+        await restored.close()
+    }
+
     @Test func aBackupKeepsTheFamily() async throws {
         let key = randomKey()
         let (database, directory) = try makeDatabase(key: key)

@@ -48,6 +48,7 @@ nonisolated enum Schema {
         Migration(version: 3, apply: createVersion3),
         Migration(version: 4, apply: createVersion4),
         Migration(version: 5, apply: createVersion5),
+        Migration(version: 6, apply: createVersion6),
     ]
 
     /// The version a database has after all migrations ran.
@@ -606,5 +607,40 @@ private nonisolated extension Schema {
     /// NULL means the rate was not computed by the app.
     static let computedMonthsColumn = """
         ALTER TABLE uniform_rate ADD COLUMN computed_months INTEGER;
+        """
+}
+
+// MARK: - Version 6
+
+private nonisolated extension Schema {
+    /// The invoices whose money is still in dollars and the conversions of dollars to crowns. The tables are keyed by
+    /// the invoice and not by its payment, because every save of an invoice deletes its payment row and inserts it
+    /// again.
+    static func createVersion6(_ connection: SQLiteConnection, _ searchIndex: SearchIndexKind) throws {
+        try connection.execute(usdTables)
+    }
+
+    /// A row of `usd_kept` marks an invoice whose money is still in dollars. A conversion has a part for each invoice
+    /// it took dollars from, in cents, and its amount is the sum of them, so it is not stored. No rate is stored
+    /// either: what the dollars are worth is worked out from the stored rates. The flag and the parts go with their
+    /// invoice, and the parts with their conversion.
+    static let usdTables = """
+        CREATE TABLE usd_kept (
+            invoice_id INTEGER NOT NULL PRIMARY KEY REFERENCES invoice(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE usd_conversion (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL
+        );
+
+        CREATE TABLE usd_conversion_part (
+            conversion_id INTEGER NOT NULL REFERENCES usd_conversion(id) ON DELETE CASCADE,
+            invoice_id INTEGER NOT NULL REFERENCES invoice(id) ON DELETE CASCADE,
+            amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+            PRIMARY KEY (conversion_id, invoice_id)
+        );
+
+        CREATE INDEX usd_conversion_part_invoice ON usd_conversion_part(invoice_id);
         """
 }

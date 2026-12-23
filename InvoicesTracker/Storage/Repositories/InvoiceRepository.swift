@@ -830,7 +830,7 @@ private nonisolated extension SQLValue {
     }
 }
 
-private nonisolated extension SQLRow {
+nonisolated extension SQLRow {
     /// The rate in the four columns that start at `i`, or nil if they are NULL.
     func optionalStoredRate(_ i: Int) throws -> StoredRate? {
         guard optionalText(i) != nil else { return nil }

@@ -218,6 +218,50 @@ struct SchemaConstraintTests {
         #expect(try await database.integer("SELECT count(*) FROM cnb_rate") == 3)
     }
 
+    // MARK: The dollars
+
+    @Test func aPartOfAConversionIsMoreThanNothingAndOneForAnInvoice() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.invoice(c, id: 1, digits: "20260501")
+            try SchemaRows.invoice(c, id: 2, digits: "20260502")
+            try SchemaRows.usdConversion(c, id: 1)
+            try SchemaRows.usdConversionPart(c, conversionID: 1, invoiceID: 1)
+        }
+
+        for amount: Int64 in [0, -1] {
+            await #expect {
+                try await database.write {
+                    try SchemaRows.usdConversionPart($0, conversionID: 1, invoiceID: 2, amountMinor: amount)
+                }
+            } throws: { isConstraintViolation($0) }
+        }
+        await #expect {
+            try await database.write { try SchemaRows.usdConversionPart($0, conversionID: 1, invoiceID: 1) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM usd_conversion_part") == 1)
+    }
+
+    @Test func deletingAnInvoiceDeletesItsFlagAndItsPartsOfConversions() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.invoice(c, id: 1, digits: "20260501")
+            try SchemaRows.invoice(c, id: 2, digits: "20260502")
+            try SchemaRows.usdKept(c, invoiceID: 1)
+            try SchemaRows.usdKept(c, invoiceID: 2)
+            try SchemaRows.usdConversion(c, id: 1)
+            try SchemaRows.usdConversionPart(c, conversionID: 1, invoiceID: 1)
+            try SchemaRows.usdConversionPart(c, conversionID: 1, invoiceID: 2)
+        }
+
+        try await database.write { try $0.run("DELETE FROM invoice WHERE id = 1") }
+
+        #expect(try await database.integer("SELECT sum(invoice_id) FROM usd_kept") == 2)
+        #expect(try await database.integer("SELECT sum(invoice_id) FROM usd_conversion_part") == 2)
+    }
+
     // MARK: Indexes
 
     @Test func theLatestRateOfOneCurrencyUpToADayUsesTheIndexOfThatCurrency() async throws {
