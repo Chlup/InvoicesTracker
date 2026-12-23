@@ -50,6 +50,14 @@ The code is layered, bottom to top:
 - **Storage** (`Storage/`):
   - **Database.** `actor Database` runs on raw sqlite3 with SQLCipher (`SQLite/SQLiteConnection.swift`). Its `write {}` is a transaction. Repositories are `extension Database` in `Storage/Repositories/`.
   - **Schema.** `Schema.migrations` is versioned with `PRAGMA user_version`. A schema change is a new `Migration`, applied in one transaction. Databases and backups of older versions migrate when opened or restored; newer data is refused. Backups (`Storage/Backup/`) carry their schema version.
+  - **Dollars kept.** Three tables keyed by the invoice: `usd_kept` marks one whose money is still in dollars, and
+    `usd_conversion` with `usd_conversion_part` hold each conversion to crowns and what it took from every invoice.
+    Nothing hangs on the `payment` row, which every save of an invoice replaces. `UsdBalanceCheck`
+    (`Storage/Repositories/UsdBalanceRepository.swift`) keeps them in step with the payment, in the transaction of
+    every save (`Invoice.store(in:)`) and deletion of an invoice: a payment that can hold no dollars
+    (`Invoice.canHoldUSD`) loses the mark and the parts, parts dated before the payment go, a lower total shrinks the
+    newest conversions, a wholly converted invoice with dollars again is marked again, and a conversion without parts
+    is removed. The import summary names the invoices this changed (`UsdImportLines`).
   - **Files.** `Vault` owns the data folder in Application Support, plus an optional backup folder outside the Mac. The folder holds:
     - `InvoicesTracker.sqlite`;
     - `InvoicesTracker.keys`, the wrapped key (`Storage/Keys/`: Secure Enclave, recovery code);
@@ -67,6 +75,13 @@ The code is layered, bottom to top:
 - **Prediction** (`Prediction/`), pure. It predicts a year's whole income client by client, and feeds the predicted
   payments to the engine as synthetic receipts, computed as of 31 Dec. `AppModel.predictionOutcome(year:)` loads it,
   always from today's data and never from the reporting cutoff (`asOf`).
+- **UsdBalance** (`UsdBalance/`), pure. The dollars kept from paid invoices: `UsdLedger`, with its holdings and the
+  conversions, which take from the oldest payments first; `UsdRates`, the ČNB rate of a day, with the newest one
+  standing in for the days after it; `UsdValuation`, the rate the income of a payment is counted by, which the dollars
+  are compared with; and `UsdTrend`, the daily series of the dollars held. `UsdBalanceRepository` reads the ledger and
+  records and removes conversions. `AppModel` holds one `usdBalanceModel`, whose year is the screen's own: it starts at
+  all years, is not stored and leaves the year of the app alone. The yearly ČNB files it lacks are asked for by the
+  rules of `RateYearFetches`, which the prediction shares.
 - **Budget** (`Budget/`), pure. `BudgetSplit` divides a monthly net income into Náklady, Útrata, Úspory and Investice,
   each held by a share or a fixed amount of whole Kč. The choices are `AppSettings.budget` (`BudgetSettings`), and
   `AppModel` holds one `budgetModel`, as it holds `simulatorModel`. `AppModel.averageNetIncome()`
@@ -115,6 +130,9 @@ The code is layered, bottom to top:
       the end of the current month for the current year and the end of any other year, never `today`;
     - `today`;
     - the app-wide state.
+  - `AppModel.setFXMethod(_:year:keepingLaterYears:)` chooses how a year converts its income. A year without settings
+    of its own takes the choices of an earlier one; `keepingLaterYears` stores the next year's settings with the
+    choice, so that only `year` changes.
   - `AppModel.updateComputedUniformRates()` (`AppModel+ComputedUniformRates.swift`) keeps the computed uniform rates
     current for the current and the previous year. It runs on open, on a new day, after new ČNB rates and after typed
     rates are removed. It re-converts the payments of a year set to the uniform rate, and shows the banner only when a
@@ -161,7 +179,7 @@ read it with the `read` action, passing a file's `path`. Two files there apply:
 The canvas's other pages are older explorations and do not apply. Where the canvas and this section disagree, ask the
 user before building.
 
-- **Screen types.** Each screen is one of three:
+- **Screen types.** Each screen is one of three, or a tool laid out like one of them:
   - **List with detail** (Faktury, Odběratelé): one row above the table card (the filters on Faktury, the add button on
     Odběratelé); the table card, with a summary row on top (count and totals); a detail panel on the right, 340
     wide (`DetailPanelMetrics.width`). A click on a row opens the detail; a second click or ✕ closes it.
@@ -187,6 +205,20 @@ user before building.
   category that has a share slider, or a read-only rail where the category is held by a fixed amount or is the
   remainder; and a note (`UI/Budget/`: `BudgetSourceRow`, `BudgetSplitCard`).
 
+  Zůstatek v USD (`UI/UsdBalance/`) is laid out as a report: the result card, with the dollars held as the key figure
+  and today's value against the value when the money came; the chart "Vývoj kurzu"; a table of the invoices with
+  dollars left and one of the conversions to crowns; and a note. With nothing to show it is one card that leads to
+  Faktury. A sheet records a conversion and a dialog inside the window removes one. In the toolbar it has its own year
+  menu, which has "Vše", and its rate capsule follows that year. With all years the capsule sums them up and its menu
+  has a Denní | Jednotný switch for each year, which changes that year alone and stays open (`UsdRateMenu`). Each
+  shown year that converts at a preliminary uniform rate has its own notice. The chart is drawn with its own paths, not
+  with Swift Charts: the builder works out every line, area and gap, and moving the pointer redraws only the selection
+  layer over the plot.
+
+  The detail of an invoice whose money can be held in dollars has the section "Zůstává v USD" (`UsdFlagSection`,
+  `UsdFlagBuilder`) between Platba and Dopad na odvody, whose box saves at once. The dialogs that delete an invoice or
+  remove its payment, and "Upravit platbu", say what would be lost of its dollars.
+
   A screen's title is its sidebar label, except Import, whose title reads "Import faktur". The toolbar has no control
   for the day: the current year counts money received through today and invoices issued through the end of the
   month, and another year is shown as a whole. The sidebar shows the app version under Nastavení.
@@ -210,6 +242,8 @@ user before building.
     Nastavení › Aplikace, which draw a light and a dark window on purpose.
   - Each status colour has one meaning: blue is action and information, green is paid and your money, orange is an
     estimate or attention, and red is overdue or an error.
+  - On Zůstatek v USD and in "Zůstává v USD", green also says that the rate is higher than when the money came, and
+    orange that it is lower. A lower rate is no error, so it is never red.
 - **Type.** Only the macOS text styles: largeTitle 26, title 22, title2 17, title3 15, headline 13, body 13, callout 12
   and subheadline 11, taken from `Typography`. The one exception is the display size (44, bold, rounded) for a screen's
   key figure. No other `.font(.system(size:))`.
@@ -228,7 +262,9 @@ user before building.
     and amounts under it. The advances and what is left to pay appear only in the popover on hover or focus;
   - figure tile: label, figure and note. Tiles sit next to each other with one gap and are never stretched into
     columns across the card;
-  - table: a 32-point header and 40-point rows with one line of text each; further details belong in the detail panel;
+  - table: a 32-point header and 40-point rows with one line of text each; further details belong in the detail panel.
+    Its summary row (`TableSummaryRow`) is read as "Souhrn" unless `label` names it otherwise, and a figure of it
+    (`SummaryFigure`) can take a `valueColor`;
   - detail panel: 340 wide, with the title, a pill and ✕ at the top, a row of 28-point actions, and its parts under
     hairlines (`DetailPanel`, `DetailSection`);
   - inset panel: the bg-inset ground with the panel radius, for what a card sets apart without raising it
@@ -243,7 +279,8 @@ user before building.
   - preliminary-rate notice: one orange line under the banner of the screens a computed uniform rate affects
     (`PreliminaryRateNotice`, `Screen.showsPreliminaryRateNotice`), never closable;
   - bill row (calculation): a sign, the label with an optional share, period and note, the value; the rule above each
-    row (`BillRow`, `BillRows`), used by Rozpis výpočtu and the calculation cards;
+    row (`BillRow`, `BillRows`), used by Rozpis výpočtu and the calculation cards.
+    `BillRow.valueTone` colours a value that says which way a figure has moved;
   - segmented control: a fill track with the selected segment on bg-card (`SegmentedControl`), for the few choices
     of a screen, such as the scope of Faktury, the grouping of the charts and the tabs of Nastavení. It can be
     `disabled` with a `help` text that says why;
@@ -264,7 +301,8 @@ user before building.
 
   Selection always uses the accent.
 - **Words.** Use these terms: Odvody (daň + sociální + zdravotní), Zálohy, Zbývá zaplatit, Doplatek / Přeplatek,
-  Čistý příjem, Mezní odvod, Odhad. Authorities get their full names in rows (Daň z příjmů, Sociální pojištění,
+  Čistý příjem, Mezní odvod, Odhad, Zůstává v USD (money of an invoice that is still in dollars), Směna na Kč (a
+  recorded conversion of those dollars). Authorities get their full names in rows (Daň z příjmů, Sociální pojištění,
   Zdravotní pojištění) and short ones in inline splits.
 - **Numbers.**
   - Whole Kč in summaries, charts and tooltips; haléře only on invoice amounts and in bills.
