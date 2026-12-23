@@ -234,8 +234,8 @@ final class YearTabModel {
     /// How the income in other currencies is converted: at the ČNB rate of the day it came, or at the uniform rate of
     /// the year, which can be chosen only while the year has it (`canChooseUniform`). The choice is shown at once and
     /// made by the app (`AppModel.setFXMethod(_:year:keepingLaterYears:)`), which stores it and converts the year's
-    /// payments again; then the tab loads again. A choice that cannot be saved, or is not taken, is taken back, and what failed is said in
-    /// `saveFailure`.
+    /// payments again; then the tab loads again. A choice that cannot be saved, or is not taken, is taken back, and
+    /// what failed is said in `saveFailure`.
     func setFXMethod(_ method: IncomeFXMethod) async {
         guard let shown = settings, shown.incomeFXMethod != method else { return }
         var changed = shown
