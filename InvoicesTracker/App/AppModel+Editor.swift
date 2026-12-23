@@ -6,8 +6,8 @@ nonisolated enum DiscardCause: Hashable, Sendable {
     /// the client with `clientID`.
     case newInvoice(templateID: Int64?, clientID: Int64? = nil)
 
-    /// Faktury with the detail of the invoice with this id.
-    case openInvoice(Int64)
+    /// Faktury with the detail of the invoice with this id, in `year` when one is given (`AppModel.openInvoice`).
+    case openInvoice(Int64, year: Int? = nil)
 
     /// Zrušit and the back arrow of the editor.
     case closeEditor
@@ -181,7 +181,11 @@ extension AppModel {
             screen = .invoices
             editorGeneration += 1
             editorRequest = .new(templateID: templateID, clientID: clientID)
-        case .openInvoice(let id):
+        case .openInvoice(let id, let year):
+            if let year {
+                selectYear(year)
+                searchText = ""
+            }
             editorRequest = nil
             screen = .invoices
             pendingDetailInvoiceID = id

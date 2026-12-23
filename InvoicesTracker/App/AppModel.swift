@@ -324,6 +324,11 @@ final class AppModel {
     /// The model of Rozpočet once it has been made (`budgetModel`), and nil before.
     @ObservationIgnored private var madeBudgetModel: BudgetModel?
 
+    /// The model of Zůstatek v USD. The app holds it, not the screen, so that the year chosen there stays while other
+    /// screens are shown and the toolbar can offer it. Other data gets a new one (`adopt(_:)`), and so does a lock of
+    /// the data (`lockAfterFailedChange(_:)`).
+    @ObservationIgnored lazy var usdBalanceModel = UsdBalanceModel(app: self)
+
     /// What the menu item Zkontrolovat aktualizace… and the card Aktualizace in Nastavení show of Sparkle's updater and
     /// ask of it. Nil until the launch sets it, before the window shows and whether or not the data is unlocked. The
     /// launch sets none while the app hosts the unit tests, which start no updater.
@@ -393,8 +398,12 @@ final class AppModel {
     /// The refresh of the open data, or nil while it is locked. It runs only when `dependencies.startsRefresh`.
     private(set) var refresh: RefreshCoordinator?
 
-    /// One daily-rate loader shares fetches across prediction loads for the current vault and real day.
-    @ObservationIgnored let predictionRateLoader = PredictionRateLoader()
+    /// The yearly files of the ČNB that screens have asked for because the cache lacks them, so that each is downloaded
+    /// once for the open data and the real day.
+    @ObservationIgnored let rateYearFetches = RateYearFetches()
+
+    /// One daily-rate loader serves the prediction loads.
+    @ObservationIgnored private(set) lazy var predictionRateLoader = PredictionRateLoader(fetches: rateYearFetches)
 
     /// The screens that save typed input a moment after the last key, which a quit waits for (`flushUnsavedInput()`).
     let quitFlushes = QuitFlushes()
@@ -693,6 +702,7 @@ final class AppModel {
         self.database = database
         importModel = ImportModel(app: self)
         simulatorModel = SimulatorModel(app: self)
+        usdBalanceModel = UsdBalanceModel(app: self)
         retireBudgetModel()
         uniformRateOffer = nil
         uniformRateOfferAfterUnlock = nil
@@ -752,6 +762,7 @@ final class AppModel {
         // The inputs of a simulation, its children's names and days of birth among them, go with the data, and so does
         // a change of the budget that waited to be saved.
         simulatorModel = SimulatorModel(app: self)
+        usdBalanceModel = UsdBalanceModel(app: self)
         retireBudgetModel()
         phase = .locked
     }
@@ -961,9 +972,17 @@ final class AppModel {
     // MARK: Screens
 
     /// Shows Faktury with the detail of the invoice `id`. An editor that is open is closed for it, after the question
-    /// "Zahodit rozepsanou fakturu?" when something typed in it would be lost (`pendingDiscard`).
-    func openInvoice(_ id: Int64) {
-        choose(.openInvoice(id))
+    /// "Zahodit rozepsanou fakturu?" when something typed in it would be lost (`pendingDiscard`). With `year`, the
+    /// year the invoice was issued in, that year is selected first and the search of Faktury cleared, so that the list
+    /// has the row of the invoice; neither happens before the question is answered with Zahodit.
+    func openInvoice(_ id: Int64, year: Int? = nil) {
+        choose(.openInvoice(id, year: year))
+    }
+
+    /// Shows Zůstatek v USD with all years.
+    func showUsdBalance() {
+        usdBalanceModel.selectedYear = nil
+        screen = .usdBalance
     }
 
     /// Whether Hledat (⌘F) can focus the search field of Faktury: Faktury is shown with its list, not the editor, and

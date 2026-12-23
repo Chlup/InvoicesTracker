@@ -174,6 +174,8 @@ private struct AppWindow: View {
             PredictionScreen(app: model)
         case .clients:
             ClientsScreen(app: model)
+        case .usdBalance:
+            UsdBalanceScreen(app: model)
         case .simulator:
             SimulatorScreen(app: model)
         case .budget:

@@ -1,0 +1,124 @@
+import Foundation
+import Observation
+
+/// The model of Zůstatek v USD: loads the dollars of the invoices, their conversions and the dollar rates, keeps the
+/// year the screen shows, and turns them into what the screen says (`UsdBalanceBuilder`).
+///
+/// The year is the screen's own and has nothing to do with the year of the app. It starts at all years, is not stored,
+/// and other data gets a new model. Choosing a year builds the data again from what is loaded.
+///
+/// The screen loads again whenever what the data depends on changes (`AppModel.reloadKey`), and only the newest load
+/// shows its result. A load publishes what the cache of the ČNB can value first. Then it asks for the yearly files of
+/// the years that lack rates, by the rules of `RateYearFetches`, and reads once more; nothing is asked for while
+/// nothing is marked and nothing converted. A load that fails shows a line in place of the page.
+@MainActor
+@Observable
+final class UsdBalanceModel {
+    /// The year whose payments the screen shows, or nil for all years.
+    var selectedYear: Int? {
+        didSet {
+            if selectedYear != oldValue {
+                rebuild()
+            }
+        }
+    }
+
+    /// The dollars of the invoices as the last load found them.
+    private(set) var ledger = UsdLedger(holdings: [])
+
+    /// The dollar rates the last load found.
+    private(set) var rates = UsdRates(rows: [])
+
+    /// What the screen shows: nil until the first load has finished, and after a load that failed.
+    private(set) var data: UsdBalanceData?
+
+    /// What the screen says in place of the page when the last load failed, otherwise nil.
+    private(set) var errorText: String?
+
+    /// How the years the last load listed convert their income.
+    private var loadedStates: [YearFXState] = []
+
+    /// The today of the last load.
+    @ObservationIgnored private var loadedDay: CivilDate?
+
+    /// How many loads have started. Only the latest one may show its result.
+    @ObservationIgnored private var loadsStarted = 0
+
+    private let app: AppModel
+
+    init(app: AppModel) {
+        self.app = app
+    }
+
+    /// The years to choose from, newest first: those in which a payment came that can hold dollars, and the selected
+    /// year while it is selected, also when its last payment is gone.
+    var years: [Int] {
+        var years = Set(ledger.years)
+        if let selectedYear {
+            years.insert(selectedYear)
+        }
+        return years.sorted(by: >)
+    }
+
+    /// How each listed year converts its income, one for each of `years`.
+    var fxStates: [YearFXState] {
+        let listed = Set(years)
+        return loadedStates.filter { listed.contains($0.year) }
+    }
+
+    // MARK: Loading
+
+    /// Loads the data as of today, as the type describes. A failure is logged (the domain and the code of the error
+    /// alone) and shows `errorText`.
+    func load() async {
+        loadsStarted += 1
+        let thisLoad = loadsStarted
+        let today = app.today
+        do {
+            guard let database = app.database else { throw VaultError.locked }
+            let attempt = app.rateYearFetches.startLoad(database: database, today: today)
+            guard let missing = try await read(database, today: today, load: thisLoad), !missing.isEmpty else { return }
+            let refresh = app.refresh
+            try await app.rateYearFetches.fetch(missing, for: attempt) { years in
+                guard let refresh else { return false }
+                return await refresh.fetchYears(years)
+            }
+            guard thisLoad == loadsStarted else { return }
+            _ = try await read(database, today: today, load: thisLoad)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard thisLoad == loadsStarted else { return }
+            AppModel.log("Loading Zůstatek v USD", failedWith: error)
+            ledger = UsdLedger(holdings: [])
+            rates = UsdRates(rows: [])
+            loadedStates = []
+            data = nil
+            errorText = UsdBalanceText.loadFailure
+        }
+    }
+
+    /// Reads and publishes the data as of `today`, and returns the years whose rates it lacks, or nil when a newer load
+    /// than `load` has started and nothing was published.
+    private func read(_ database: Database, today: CivilDate, load: Int) async throws -> Set<Int>? {
+        let source = try await database.usdBalanceSource(selectedYear: selectedYear, today: today)
+        guard load == loadsStarted else { return nil }
+        ledger = source.ledger
+        rates = source.rates
+        loadedStates = source.fxStates
+        loadedDay = today
+        errorText = nil
+        rebuild()
+        guard let first = source.firstDay else { return [] }
+        let expected = RefreshPlanner.expectedNewestDeclaration(now: app.dependencies.clock.now())
+        return Set(source.rates.missingYears(from: first, through: today, expectedNewest: expected))
+    }
+
+    /// Builds `data` for the selected year from what the last load found. Nothing while there is no load.
+    private func rebuild() {
+        guard let loadedDay else { return }
+        data = UsdBalanceBuilder.build(
+            UsdBalanceInput(
+                ledger: ledger, rates: rates, fxStates: loadedStates, year: selectedYear, today: loadedDay))
+    }
+}

@@ -8,6 +8,7 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
     case computation
     case prediction
     case clients
+    case usdBalance
     case simulator
     case budget
     case settings
@@ -22,6 +23,7 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
         case .computation: "Výpočet"
         case .prediction: "Odhad odvodů"
         case .clients: "Odběratelé"
+        case .usdBalance: UsdBalanceText.title
         case .simulator: "Simulátor"
         case .budget: "Rozpočet"
         case .settings: "Nastavení"
@@ -37,11 +39,11 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
 
     /// Whether the screen shows its numbers converted at the uniform rate of the year, so that the notice that the rate
     /// is preliminary (`PreliminaryRateNotice`) stands under the banner of the window on it: Přehled, Faktury, Zálohy
-    /// a odpočty, Výpočet, Odhad odvodů and Rozpočet.
+    /// a odpočty, Výpočet, Odhad odvodů and Rozpočet. Zůstatek v USD shows several years at once and has no such notice.
     var showsPreliminaryRateNotice: Bool {
         switch self {
         case .overview, .invoices, .advances, .computation, .prediction, .budget: true
-        case .clients, .simulator, .settings, .importer: false
+        case .clients, .usdBalance, .simulator, .settings, .importer: false
         }
     }
 
@@ -52,8 +54,10 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
     /// that name the day of the income name `min(asOf, today)` there. The title is the name of the screen in the
     /// sidebar (`title`), except that of Import, which reads Import faktur. `computedRate` says that the uniform rate
     /// of the year is one the app computed (`YearFXState.usesComputedRate`), which Faktury then names preliminary.
+    /// `usdYear` is the year Zůstatek v USD has chosen for itself, or nil for all years; `year` does not apply there.
     func header(
-        year: Int, asOf: CivilDate, today: CivilDate, incomeFX: IncomeFXMethod, computedRate: Bool = false
+        year: Int, asOf: CivilDate, today: CivilDate, incomeFX: IncomeFXMethod, computedRate: Bool = false,
+        usdYear: Int? = nil
     ) -> ScreenHeader {
         let ofYear = "Rok \(year) · "
         let received = asOf.year == today.year ? min(asOf, today) : asOf
@@ -83,6 +87,8 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
             return ScreenHeader(title: "Odhad odvodů", subtitle: ofYear + line)
         case .clients:
             return ScreenHeader(title: "Odběratelé", subtitle: "Výchozí údaje a šablony pro nové faktury")
+        case .usdBalance:
+            return UsdBalanceText.header(year: usdYear)
         case .simulator:
             return ScreenHeader(title: "Simulátor", subtitle: "Kolik zaplatíte na odvodech při zvoleném příjmu")
         case .budget:

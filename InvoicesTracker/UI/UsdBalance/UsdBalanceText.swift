@@ -55,6 +55,7 @@ nonisolated enum UsdBalanceText {
     static let missing = "–"
 
     static let title = "Zůstatek v USD"
+    static let loadFailure = "Zůstatek v USD se nepodařilo načíst."
     static let comparisonUnavailable = "Porovnání se ukáže, až se stáhnou kurzy ČNB."
     static let differenceLabel = "Rozdíl"
     static let invoicesHint = "od nejstarší – v tomhle pořadí se z nich směňuje"

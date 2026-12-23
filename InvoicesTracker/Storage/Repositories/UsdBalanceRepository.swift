@@ -207,7 +207,33 @@ nonisolated enum UsdBalanceQueries {
     }
 }
 
+/// The data of "Zůstatek v USD" as `Database.usdBalanceSource` reads them.
+nonisolated struct UsdBalanceSource: Sendable {
+    var ledger: UsdLedger
+    var fxStates: [YearFXState]
+    var rates: UsdRates
+
+    /// The day of the first payment that ever held dollars, or nil when none does.
+    var firstDay: CivilDate?
+}
+
 extension Database {
+    /// What "Zůstatek v USD" shows as of `today`, read in one call on the database, so that no write comes in between:
+    /// the ledger, how each of its years and `selectedYear` converts its income, and the dollar rates from the first
+    /// payment that ever held dollars, in the balance or in a conversion, through `today`. There are no rates while no
+    /// payment holds any.
+    func usdBalanceSource(selectedYear: Int?, today: CivilDate) throws -> UsdBalanceSource {
+        let ledger = try usdLedger(through: today)
+        var years = Set(ledger.years)
+        if let selectedYear {
+            years.insert(selectedYear)
+        }
+        let fxStates = try years.sorted(by: >).map { try fxState(year: $0, today: today) }
+        let first = ledger.holdings.first { $0.leftMinor > 0 || !$0.parts.isEmpty }?.paidOn
+        let rows = try first.map { try usdRateRows(from: $0, through: today) } ?? []
+        return UsdBalanceSource(ledger: ledger, fxStates: fxStates, rates: UsdRates(rows: rows), firstDay: first)
+    }
+
     /// The dollars of every invoice that can hold them and was paid on or before `today`, with what was converted of
     /// each.
     func usdLedger(through today: CivilDate) throws -> UsdLedger {
