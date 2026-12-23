@@ -93,6 +93,8 @@ struct UsdRateMenuWindowTests {
                     try await waitUntil { accessibilityButton(labelled: daily, in: window) != nil }
                     let menu = try await openMenu(labelled: daily, in: window)
 
+                    // The menu reads its year after it has opened.
+                    try await waitUntil { accessibilityButton(labelled: "Jednotný kurz 2025", in: menu) != nil }
                     _ = try #require(accessibilityButton(labelled: "Jednotný kurz 2025", in: menu))
                         .accessibilityPerformPress?()
 
@@ -124,7 +126,8 @@ struct UsdRateMenuWindowTests {
                     try await waitUntil { accessibilityButton(labelled: daily, in: window) != nil }
                     let menu = try await openMenu(labelled: daily, in: window)
 
-                    #expect(accessibilityButton(labelled: "Jednotný kurz 2026", in: menu) != nil)
+                    // The menu reads its year after it has opened.
+                    try await waitUntil { accessibilityButton(labelled: "Jednotný kurz 2026", in: menu) != nil }
                 }
             }
         }
