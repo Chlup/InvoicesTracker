@@ -5,13 +5,13 @@ import Testing
 /// Which payments in dollars the database keeps as still in dollars and the conversions of them to crowns, on
 /// invented data.
 struct UsdBalanceRepositoryTests {
-    private static let today = civilDate("2026-05-20")
-    private static let conversionDay = civilDate("2026-05-11")
+    static let today = civilDate("2026-05-20")
+    static let conversionDay = civilDate("2026-05-11")
 
     // MARK: Invented data
 
     /// An issued invoice in dollars of `minor` cents without VAT, paid on `paid` (not paid when nil).
-    private static func invoice(
+    static func invoice(
         _ number: String, minor: Int64 = 1_000_000, paid: String? = "2026-03-02",
         conversion: PaymentConversion = .cnbDaily, currency: CurrencyCode = .usd, status: InvoiceStatus = .issued,
         review: ReviewFlag? = nil
@@ -28,7 +28,7 @@ struct UsdBalanceRepositoryTests {
 
     /// Stores A (10 000,00 USD paid on 2 March) and B (5 000,00 USD paid on 1 April), both kept in dollars, and
     /// returns their ids.
-    private static func storeExample(in database: Database) async throws -> (a: Int64, b: Int64) {
+    static func storeExample(in database: Database) async throws -> (a: Int64, b: Int64) {
         let a = try await database.saveInvoice(invoice("20260301"))
         let b = try await database.saveInvoice(invoice("20260401", minor: 500_000, paid: "2026-04-01"))
         #expect(try await database.setKeptInUSD(true, invoiceID: a, today: today))
@@ -36,14 +36,18 @@ struct UsdBalanceRepositoryTests {
         return (a, b)
     }
 
-    /// Records a conversion of `amount` cents on the day of the example, as the dialog that showed it would.
+    /// Records a conversion of `amount` cents on `day`, the day of the example unless another is given, as the dialog
+    /// that showed it on `today` would.
     @discardableResult
-    private static func record(_ amount: Int64, in database: Database) async throws -> UsdRecording {
-        let shown = try await database.usdLedger(through: today).draw(amount, on: conversionDay)
-        return try await database.recordUsdConversion(of: amount, on: conversionDay, shown: shown, today: today)
+    static func record(
+        _ amount: Int64, on day: CivilDate = conversionDay, today: CivilDate = today, in database: Database
+    ) async throws -> UsdRecording {
+        let shown = try await database.usdLedger(through: today).draw(amount, on: day)
+        return try await database.recordUsdConversion(of: amount, on: day, shown: shown, today: today)
     }
 
-    private static func counts(in database: Database) async throws -> [Int64] {
+    /// How many invoices are marked, how many conversions are recorded and how many parts they have.
+    static func counts(in database: Database) async throws -> [Int64] {
         var counts: [Int64] = []
         for table in ["usd_kept", "usd_conversion", "usd_conversion_part"] {
             counts.append(try await database.integer("SELECT count(*) FROM \(table)"))
@@ -142,6 +146,30 @@ struct UsdBalanceRepositoryTests {
         #expect(!holding.isKept)
         #expect(holding.leftMinor == 0)
         #expect(holding.parts.isEmpty)
+    }
+
+    @Test(arguments: [0, 1])
+    func anInvoiceConvertedWholeByTwoConversionsIsCheckedAgainWhenEitherIsRemoved(removed: Int) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let id = try await database.saveInvoice(Self.invoice("20260301"))
+        #expect(try await database.setKeptInUSD(true, invoiceID: id, today: Self.today))
+        let amounts: [Int64] = [400_000, 600_000]
+        var conversions: [Int64] = []
+        for amount in amounts {
+            guard case .recorded(let conversion) = try await Self.record(amount, in: database) else {
+                Issue.record("The conversion was not recorded.")
+                return
+            }
+            conversions.append(conversion)
+        }
+
+        #expect(try await database.removeUsdConversion(id: conversions[removed]))
+
+        let holding = try #require(try await database.usdHolding(ofInvoice: id, today: Self.today))
+        #expect(holding.isKept)
+        #expect(holding.leftMinor == amounts[removed])
+        #expect(holding.parts.map(\.amountMinor) == [amounts[1 - removed]])
     }
 
     @Test func removingAConversionThatIsNotThereChangesNothing() async throws {
@@ -258,13 +286,17 @@ struct UsdBalanceRepositoryTests {
 
     // MARK: Indexes
 
-    /// The invoice detail of Faktury reads one invoice's holding, so it must not read the others.
+    /// The invoice detail of Faktury reads one invoice's holding, and every save of an invoice reads its trace, so
+    /// neither must read the others.
     @Test func theHoldingOfOneInvoiceIsFoundByItsKeyAndItsPartsThroughTheirIndex() async throws {
         let (database, directory) = try makeDatabase()
         defer { removeTemporaryDirectory(directory) }
         let statements: [(sql: String, arguments: [SQLValue])] = [
             (UsdBalanceQueries.holdingOfInvoice, [.integer(1), .day(Self.today)]),
             (UsdBalanceQueries.partsOfInvoice, [.integer(1)]),
+            (UsdBalanceQueries.tracedInvoice, [.integer(1)]),
+            (UsdBalanceQueries.invoiceToSettle, [.integer(1)]),
+            (UsdBalanceQueries.removeConversionWithoutParts, [.integer(1)]),
         ]
 
         for statement in statements {

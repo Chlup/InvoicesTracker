@@ -10,6 +10,120 @@ nonisolated enum UsdRecording: Sendable, Equatable {
     case refused
 }
 
+/// An invoice with a mark or with parts of conversions, as the check after a save and a deletion reads it
+/// (`UsdBalanceCheck`): what the mark, the parts and the payment behind them said at one moment. Two traces of one
+/// invoice that differ tell that its dollars or its conversions changed. All amounts are cents.
+nonisolated struct UsdTrace: Sendable, Hashable {
+    var invoiceID: Int64
+    var number: String
+
+    /// Whether the invoice is marked as kept in dollars.
+    var isKept: Bool
+
+    /// The total of the invoice with VAT.
+    var receivedMinor: Int64
+
+    /// The day of the payment, or nil when the invoice has none.
+    var paidOn: CivilDate?
+
+    /// Whether money of the invoice can be held in dollars (`Invoice.canHoldUSD`).
+    var canHold: Bool
+
+    /// What the conversions took from the invoice, by the day of the conversion, then by its id.
+    var parts: [UsdConversionPart]
+
+    /// What the conversions took from the invoice.
+    var convertedMinor: Int64 {
+        parts.reduce(0) { $0 + $1.amountMinor }
+    }
+
+    /// The dollars of the invoice that are still held: what no conversion has taken while the invoice is kept in
+    /// dollars, otherwise nothing.
+    var leftMinor: Int64 {
+        isKept ? receivedMinor - convertedMinor : 0
+    }
+}
+
+/// Keeps the mark of an invoice and the recorded conversions in step with its payment. Every save and deletion of an
+/// invoice reads the trace ahead of its change and settles it afterwards, in the same transaction.
+nonisolated enum UsdBalanceCheck {
+    /// The trace of the invoice with `invoiceID`, or nil when it has no mark and no parts, which costs one read by
+    /// key, or when it is not there.
+    static func before(invoiceID: Int64, in connection: SQLiteConnection) throws -> UsdTrace? {
+        let id = SQLValue.integer(invoiceID)
+        guard let row = try connection.query(UsdBalanceQueries.tracedInvoice, [id]).first else {
+            return nil
+        }
+        let parts = try connection.query(UsdBalanceQueries.partsOfInvoice, [id]).map {
+            try UsdConversionPart(row: $0)
+        }
+        return try UsdTrace(invoiceID: invoiceID, row: row, parts: parts)
+    }
+
+    /// Brings the mark and the parts of the invoice of `trace` to what its stored payment now allows, after the
+    /// invoice was saved or deleted. `trace` is what `before(invoiceID:in:)` read ahead of that.
+    ///
+    /// 1. An invoice that can hold no dollars any more, or is gone, loses its mark and its parts.
+    /// 2. A part of a conversion dated before the payment goes: the dollars could not have been converted before they
+    ///    came.
+    /// 3. When more is converted than was received, the parts shrink from the newest conversion until they match.
+    /// 4. An invoice that was converted whole and has dollars again is marked again. One whose conversions take all
+    ///    that was received is never marked.
+    /// 5. A conversion left without parts goes.
+    ///
+    /// A save that changes neither the day of the payment, the kind of its conversion nor the total changes nothing.
+    static func settle(_ trace: UsdTrace, in connection: SQLiteConnection) throws {
+        let id = SQLValue.integer(trace.invoiceID)
+        let row = try connection.query(UsdBalanceQueries.invoiceToSettle, [id]).first
+        let now = try row.map { try UsdTrace(invoiceID: trace.invoiceID, row: $0, parts: trace.parts) }
+        if let now, now.canHold, let paidOn = now.paidOn {
+            let converted = try shrink(trace, to: now.receivedMinor, paidOn: paidOn, in: connection)
+            if converted >= now.receivedMinor {
+                try connection.run("DELETE FROM usd_kept WHERE invoice_id = ?", [id])
+            } else if trace.convertedMinor >= trace.receivedMinor {
+                try connection.run("INSERT OR IGNORE INTO usd_kept(invoice_id) VALUES (?)", [id])
+            }
+        } else {
+            try connection.run("DELETE FROM usd_kept WHERE invoice_id = ?", [id])
+            try connection.run("DELETE FROM usd_conversion_part WHERE invoice_id = ?", [id])
+        }
+        for part in trace.parts {
+            try connection.run(UsdBalanceQueries.removeConversionWithoutParts, [.integer(part.conversionID)])
+        }
+    }
+
+    /// Steps 2 and 3 of `settle(_:in:)`: takes away and shrinks the parts of `trace`, and returns what the remaining
+    /// ones add up to.
+    private static func shrink(
+        _ trace: UsdTrace, to receivedMinor: Int64, paidOn: CivilDate, in connection: SQLiteConnection
+    ) throws -> Int64 {
+        let valid = trace.parts.filter { $0.date >= paidOn }
+        let validMinor = valid.reduce(0) { $0 + $1.amountMinor }
+        var excess = max(0, validMinor - receivedMinor)
+        var amounts: [Int64: Int64] = [:]
+        for part in trace.parts where part.date < paidOn {
+            amounts[part.conversionID] = 0
+        }
+        for part in valid.reversed() where excess > 0 {
+            let cut = min(excess, part.amountMinor)
+            amounts[part.conversionID] = part.amountMinor - cut
+            excess -= cut
+        }
+        for (conversionID, amount) in amounts {
+            let key: [SQLValue] = [.integer(conversionID), .integer(trace.invoiceID)]
+            if amount == 0 {
+                try connection.run(
+                    "DELETE FROM usd_conversion_part WHERE conversion_id = ? AND invoice_id = ?", key)
+            } else {
+                try connection.run(
+                    "UPDATE usd_conversion_part SET amount_minor = ? WHERE conversion_id = ? AND invoice_id = ?",
+                    [.integer(amount)] + key)
+            }
+        }
+        return min(validMinor, receivedMinor)
+    }
+}
+
 /// The statements of the repository of the dollars.
 nonisolated enum UsdBalanceQueries {
     /// Every holding: the invoices that can hold dollars (`Invoice.canHoldUSD`) and were paid by a day. Arguments:
@@ -24,6 +138,36 @@ nonisolated enum UsdBalanceQueries {
 
     /// The parts taken from one invoice, found through their index. Arguments: the id of the invoice.
     static let partsOfInvoice = parts(where: "usd_conversion_part.invoice_id = ?")
+
+    /// The columns `UsdTrace(invoiceID:row:parts:)` reads, of an invoice that has a mark or a part, found by its key,
+    /// as the marks and the parts are. No row for any other invoice. Arguments: the id of the invoice.
+    static let tracedInvoice = """
+        \(invoiceToSettle)
+          AND (EXISTS (SELECT 1 FROM usd_kept WHERE usd_kept.invoice_id = invoice.id)
+            OR EXISTS (SELECT 1 FROM usd_conversion_part WHERE usd_conversion_part.invoice_id = invoice.id))
+        """
+
+    /// The columns `UsdTrace(invoiceID:row:parts:)` reads, of one invoice with or without a payment. Arguments: the id
+    /// of the invoice.
+    static let invoiceToSettle = """
+        SELECT invoice.number, invoice.total_minor, payment.date,
+               EXISTS (SELECT 1 FROM usd_kept WHERE usd_kept.invoice_id = invoice.id),
+               coalesce(\(canHold), 0)
+        FROM invoice LEFT JOIN payment ON payment.invoice_id = invoice.id
+        WHERE invoice.id = ?
+        """
+
+    /// Removes a conversion that no part is left of. Arguments: the id of the conversion.
+    static let removeConversionWithoutParts = """
+        DELETE FROM usd_conversion WHERE id = ?
+          AND NOT EXISTS (SELECT 1 FROM usd_conversion_part WHERE conversion_id = usd_conversion.id)
+        """
+
+    /// `Invoice.canHoldUSD` over an invoice joined with its payment. Without a payment it is false or null.
+    private static let canHold = """
+        (invoice.currency = '\(CurrencyCode.usd.code)' AND invoice.status = '\(InvoiceStatus.issued.rawValue)'
+          AND invoice.total_minor > 0 AND payment.conversion <> '\(PaymentConversion.bankCZK.rawValue)')
+        """
 
     /// Marks again the invoices that a conversion was one of those to take all of, which is what removing it returns
     /// dollars to. An invoice that still has a remainder keeps the mark it has, so one that was unchecked by hand stays
@@ -44,9 +188,7 @@ nonisolated enum UsdBalanceQueries {
                payment.rate_value, payment.rate_declared_on, payment.provisional,
                EXISTS (SELECT 1 FROM usd_kept WHERE usd_kept.invoice_id = invoice.id)
         FROM invoice JOIN payment ON payment.invoice_id = invoice.id
-        WHERE \(condition) AND invoice.currency = '\(CurrencyCode.usd.code)'
-          AND invoice.status = '\(InvoiceStatus.issued.rawValue)' AND invoice.total_minor > 0
-          AND payment.conversion <> '\(PaymentConversion.bankCZK.rawValue)' AND payment.date <= ?
+        WHERE \(condition) AND \(canHold) AND payment.date <= ?
         """
     }
 
@@ -184,6 +326,16 @@ private nonisolated extension UsdHolding {
             issueDate: try row.day(4), paidOn: try row.day(5), receivedMinor: row.int64(6),
             conversion: try row.choice(7), rate: try row.optionalStoredRate(8), isProvisional: row.bool(12),
             isKept: row.bool(13), parts: parts
+        )
+    }
+}
+
+private nonisolated extension UsdTrace {
+    /// A row of `UsdBalanceQueries.invoiceToSettle` with what the conversions took from its invoice.
+    init(invoiceID: Int64, row: SQLRow, parts: [UsdConversionPart]) throws {
+        self.init(
+            invoiceID: invoiceID, number: row.text(0), isKept: row.bool(3), receivedMinor: row.int64(1),
+            paidOn: row.optionalText(2) == nil ? nil : try row.day(2), canHold: row.bool(4), parts: parts
         )
     }
 }

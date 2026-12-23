@@ -246,6 +246,9 @@ extension Database {
     /// payment of nil removes the stored one. The net, the VAT and the total are stored with the row, worked out from
     /// the items and the VAT mode, and so are the digits of the number.
     ///
+    /// The mark of dollars kept from the invoice and the conversions of them are brought in step with the payment
+    /// (`UsdBalanceCheck`).
+    ///
     /// All of it, with the search document, is one transaction: when anything fails, nothing is changed.
     ///
     /// Throws `InvoiceError.duplicateNumber` when another invoice has the same digits in its number (`2026-05-01` and
@@ -261,14 +264,18 @@ extension Database {
         }
     }
 
-    /// Deletes the invoice with its items, its payment and its search row. An invoice that is not there is not an
-    /// error.
+    /// Deletes the invoice with its items, its payment, its search row, and its mark and parts of conversions of
+    /// dollars; a conversion left without parts goes with it. An invoice that is not there is not an error.
     func deleteInvoice(id: Int64) throws {
         try write { connection in
+            let trace = try UsdBalanceCheck.before(invoiceID: id, in: connection)
             // A full-text table cannot have a foreign key, so deleting the invoice does not delete its row. The plain
             // table would cascade, and deleting the row first is harmless there.
             try connection.run("DELETE FROM invoice_search WHERE rowid = ?", [.integer(id)])
             try connection.run("DELETE FROM invoice WHERE id = ?", [.integer(id)])
+            if let trace {
+                try UsdBalanceCheck.settle(trace, in: connection)
+            }
         }
     }
 
@@ -620,8 +627,9 @@ nonisolated extension Invoice {
         }
     }
 
-    /// Writes the invoice row, its items and its payment, and returns its id. This is the part of a save that the
-    /// search document follows, and it must run in the transaction of one.
+    /// Writes the invoice row, its items and its payment, and returns its id. The mark and the conversions of the
+    /// dollars of a stored invoice are brought in step with what is written (`UsdBalanceCheck`). This is the part of a
+    /// save that the search document follows, and it must run in the transaction of one.
     func store(in connection: SQLiteConnection) throws -> Int64 {
         if id != 0, try connection.scalar("SELECT 1 FROM invoice WHERE id = ?", [.integer(id)]) == nil {
             throw InvoiceError.notFound
@@ -632,6 +640,8 @@ nonisolated extension Invoice {
         if sameDigits != nil {
             throw InvoiceError.duplicateNumber(number)
         }
+        // What the dollars of the invoice stand on is read before it changes. A new invoice has none.
+        let trace = id == 0 ? nil : try UsdBalanceCheck.before(invoiceID: id, in: connection)
         let values = rowValues()
         let storedID: Int64
         if id == 0 {
@@ -676,6 +686,9 @@ nonisolated extension Invoice {
                 """,
                 arguments
             )
+        }
+        if let trace {
+            try UsdBalanceCheck.settle(trace, in: connection)
         }
         return storedID
     }
