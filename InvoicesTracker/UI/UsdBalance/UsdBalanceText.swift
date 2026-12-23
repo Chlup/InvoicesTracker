@@ -65,6 +65,14 @@ nonisolated enum UsdBalanceText {
     static let openInvoicesButton = "Otevřít Faktury"
     static let removeButton = "Odebrat…"
 
+    /// The first choice of the year menu of the screen.
+    static let allYears = "Vše"
+
+    /// What VoiceOver reads for the year menu of the screen with `year` chosen, or all years for nil.
+    static func yearMenuName(_ year: Int?) -> String {
+        year.map { "Rok \($0)" } ?? "Rok: všechny"
+    }
+
     /// The names VoiceOver reads for the parts of the screen.
     static let resultName = "Kolik zůstává v USD"
     static let emptyName = "Zůstatek v USD je prázdný"

@@ -154,7 +154,7 @@ private struct AppWindow: View {
     }
 
     /// The selected screen: Přehled, Faktury (or the invoice editor in its place), Zálohy a odpočty, Výpočet,
-    /// Odhad odvodů, Odběratelé, Simulátor, Rozpočet, Nastavení and Import.
+    /// Odhad odvodů, Odběratelé, Zůstatek v USD, Simulátor, Rozpočet, Nastavení and Import.
     @ViewBuilder
     private var screenContent: some View {
         switch model.screen {
@@ -195,7 +195,8 @@ private struct AppWindow: View {
         guard model.screen == .invoices, let request = model.shownEditorRequest else {
             return model.screen.header(
                 year: model.asOf.year, asOf: model.asOf.asOf, today: model.today, incomeFX: model.shownYearFXMethod,
-                computedRate: model.shownYearUsesComputedRate)
+                computedRate: model.shownYearUsesComputedRate,
+                usdYear: model.screen == .usdBalance ? model.usdBalanceModel.selectedYear : nil)
         }
         if let editor = model.editor {
             return ScreenHeader(title: editor.title, subtitle: editor.subtitle)

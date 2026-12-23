@@ -191,6 +191,35 @@ struct RootViewEditorTests {
         }
     }
 
+    /// As from Zůstatek v USD, which opens an invoice in the year it was issued.
+    @Test func theQuestionOfAnInvoiceOfAnotherYearKeepsTheYearUntilItIsAnswered() async throws {
+        try await EditorFixture.with { f in
+            try await withWindow(of: f.app) { window in
+                f.app.startNewInvoice(templateID: f.dollarTemplate.id)
+                try await waitUntil { f.app.editor != nil }
+                f.app.editor?.note = "Typed note"
+                f.app.screen = .usdBalance
+                try await waitUntil { window.title == "Zůstatek v USD" }
+
+                try await withAccessibilityElements {
+                    f.app.openInvoice(10, year: 2025)
+
+                    try await waitUntil {
+                        frameOfText(startingWith: "Zahodit rozepsanou fakturu?", in: window) != nil
+                    }
+                    #expect(window.title == "Zůstatek v USD")
+                    #expect(f.app.asOf.year == 2026)
+
+                    let discard = try #require(accessibilityButton(labelled: "Zahodit", in: window))
+                    #expect(discard.accessibilityPerformPress?() == true)
+                    try await waitUntil { window.title == "Faktury" }
+                }
+                #expect(f.app.asOf.year == 2025)
+                #expect(f.app.editor == nil)
+            }
+        }
+    }
+
     @Test func theChooserIsASheetOverTheScreenAndOverTheEditor() async throws {
         try await EditorFixture.with { f in
             try await withWindow(of: f.app) { window in
