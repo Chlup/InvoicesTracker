@@ -43,6 +43,35 @@ struct UsdConversionWindowTests {
         }
     }
 
+    /// The line about a balance that changed stays in the sheet while the screen behind it loads the change, and goes
+    /// once another amount is typed.
+    @Test func theLineAboutAChangedBalanceStaysUntilTheAmountIsTypedAgain() async throws {
+        try await Self.withScreen { f, window in
+            let sheet = try await openSheet(in: window)
+            let field = try await amountField(in: sheet)
+            try type("500", into: field, in: sheet)
+            try await waitUntil { isEnabled("Zapsat směnu", in: sheet) == true }
+            try await layOut(sheet)
+            let older = try #require(
+                try await f.database.usdLedger(through: f.app.today).holdings.first { $0.number == "20250901" })
+            #expect(try await f.database.setKeptInUSD(false, invoiceID: older.invoiceID, today: f.app.today))
+
+            #expect(try press(.return, in: sheet))
+
+            try await waitUntil { showsText(UsdConversionSheetBuilder.changed, in: sheet) }
+            let figure = f.app.usdBalanceModel.data?.figure
+            await f.app.didWrite()
+            try await waitUntil { f.app.usdBalanceModel.data?.figure != figure }
+            try await layOut(sheet)
+            #expect(showsText(UsdConversionSheetBuilder.changed, in: sheet))
+            #expect(field.stringValue == "500")
+
+            try type("400", into: field, in: sheet)
+
+            try await waitUntil { !showsText(UsdConversionSheetBuilder.changed, in: sheet) }
+        }
+    }
+
     @Test func escClosesTheSheetAndRecordsNothing() async throws {
         try await Self.withScreen { f, window in
             let sheet = try await openSheet(in: window)

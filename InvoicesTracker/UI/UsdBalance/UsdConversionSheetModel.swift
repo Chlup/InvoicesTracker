@@ -183,14 +183,23 @@ final class UsdConversionSheetModel: Identifiable {
         didSet {
             if day > app.today {
                 day = app.today
+            } else if day != oldValue {
+                failure = nil
             }
         }
     }
 
     /// The dollars converted, as typed.
-    var amountText = ""
+    var amountText = "" {
+        didSet {
+            if amountText != oldValue {
+                failure = nil
+            }
+        }
+    }
 
-    /// Why the latest press recorded nothing, or nil until it does.
+    /// Why the latest press recorded nothing, or nil until it does. A change of the day or of the amount takes it
+    /// away: it spoke of what was shown for them then, and other rows stand under it after.
     private(set) var failure: String?
 
     /// Whether a press is being recorded, or has been: the sheet then records nothing more.

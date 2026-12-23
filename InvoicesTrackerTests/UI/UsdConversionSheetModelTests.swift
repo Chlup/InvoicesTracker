@@ -275,6 +275,38 @@ struct UsdConversionSheetModelTests {
         }
     }
 
+    /// The value at receipt is "≈" when it stands on the preliminary uniform rate of a year, and not when it stands on
+    /// the daily rates of the days, whatever the uniform rate of the year is.
+    @Test func theValueAtReceiptIsApproximateOnlyOnAPreliminaryUniformRate() async throws {
+        try await Self.withExample { example in
+            let uniform = UniformRate(
+                year: 2026, currency: .usd, amount: 1, rate: decimal("22.000"), instruction: "", origin: .computed,
+                computedMonths: 4)
+            let preliminary = YearFXState(
+                year: 2026, chosen: .uniform, rates: [uniform], paidCurrencies: [.usd], today: example.app.today)
+
+            // What the sheet shows for 12 000,00 USD while 2026 has the preliminary rate.
+            @MainActor func calculation() async throws -> String {
+                let sheet = await example.sheet()
+                let data = UsdConversionSheetBuilder.build(
+                    ledger: sheet.ledger, rates: sheet.rates, fxStates: [preliminary], day: civilDate("2026-05-11"),
+                    today: example.app.today, text: "12 000")
+                return try #require(data.difference).calculation
+            }
+
+            let daily = try await calculation()
+            #expect(daily.hasSuffix(", při přijetí 247\u{00A0}000\u{00A0}Kč"))
+
+            var invoice = try #require(try await example.database.invoice(id: example.b))
+            invoice.payment?.conversion = .uniform
+            invoice.payment?.rate = storedRate("USD", "22.000", declaredOn: "2026-04-01")
+            try await example.database.saveInvoice(invoice)
+
+            let mixed = try await calculation()
+            #expect(mixed.hasSuffix(", jako příjem ≈\u{00A0}249\u{00A0}000\u{00A0}Kč"))
+        }
+    }
+
     // MARK: Saving
 
     @Test func savingStoresWhatWasShownTellsOfTheWriteOnceAndSaysWhatHappened() async throws {
@@ -363,6 +395,36 @@ struct UsdConversionSheetModelTests {
             #expect(sheet.canSave)
             let counts7 = try await example.counts()
             #expect(counts7 == [2, 0, 0])
+        }
+    }
+
+    /// A change of the day or of the amount that the person can make in the sheet.
+    enum Edit: CaseIterable {
+        case day, amount, everything
+    }
+
+    /// What a press said belongs to the day and the amount pressed with: it stays while they do, also when the screen
+    /// behind the sheet loads again, and goes with a change of either, since other invoices are shown under it then.
+    @Test(arguments: Edit.allCases)
+    func whatAPressSaidGoesWithAChangeOfTheDayOrTheAmount(edit: Edit) async throws {
+        try await Self.withExample { example in
+            let sheet = await example.sheet(typing: "5000")
+            try await example.uncheck(example.a)
+            #expect(await sheet.save() == false)
+
+            await example.app.usdBalanceModel.load()
+            sheet.day = sheet.day
+            sheet.amountText = "5000"
+
+            #expect(sheet.failure == UsdConversionSheetBuilder.changed)
+
+            switch edit {
+            case .day: sheet.day = civilDate("2026-05-12")
+            case .amount: sheet.amountText = "500"
+            case .everything: sheet.useEverything()
+            }
+
+            #expect(sheet.failure == nil)
         }
     }
 

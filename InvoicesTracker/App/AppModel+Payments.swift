@@ -300,10 +300,12 @@ extension AppModel {
             return .notSaved
         }
         // The years whose payments could not be converted again. The later years count from the first of them when
-        // the years with settings of their own, which tell how far they go, cannot be read.
+        // the years with settings of their own, which tell how far they go, cannot be read. A choice that keeps the
+        // later years has none to convert: the next year has settings of its own by now, so no year takes its choices
+        // from `year`, and a failed read must not say that the payments of the next year were not converted.
         var failed: [Int] = []
         var later: [Int] = []
-        if year < today.year {
+        if year < today.year && !keepingLaterYears {
             do {
                 later = Self.yearsInheritingSettings(
                     of: year, storedYears: try await database.storedSettingsYears(), through: today.year)
