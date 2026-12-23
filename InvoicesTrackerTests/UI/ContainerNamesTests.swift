@@ -214,6 +214,25 @@ struct ContainerNamesTests {
         }
     }
 
+    /// Zůstatek v USD names its result and the comparison in it, the two tables and their summary rows as the
+    /// prototype names them.
+    @Test func theCardsAndTheTablesOfZustatekVUSDAreNamedAsThePrototypeNamesThem() async throws {
+        try await EditorFixture.with { f in
+            try await UsdBalanceWindowTests.keepDollars(of: f)
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                f.app.screen = .usdBalance
+                try await waitUntil { window.title == "Zůstatek v USD" }
+                try await withAccessibilityElements {
+                    try await expectContainers(
+                        [
+                            "Kolik zůstává v USD", "Směna dnes proti dni přijetí", "Faktury s penězi v USD", "Souhrn",
+                            "Směny na Kč", "Souhrn směn",
+                        ], in: window, "Zůstatek v USD")
+                }
+            }
+        }
+    }
+
     // MARK: Nastavení and Import
 
     /// Each tab of Nastavení names its cards as the prototype names them. The card Aktualizace of Aplikace is not in

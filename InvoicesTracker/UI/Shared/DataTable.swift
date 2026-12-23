@@ -89,16 +89,19 @@ private nonisolated enum DataTableDetailMetrics {
 /// the leading side, where it has not; they wrap among themselves where even a line of their own is too narrow.
 ///
 /// The count is shown as it is given, and so is the category, which has its own leading separator: "12 faktur" and
-/// " · všechny stavy". VoiceOver reads the row as a group called "Souhrn".
+/// " · všechny stavy". VoiceOver reads the row as a group called "Souhrn", or `label` where a page has another name
+/// for it.
 struct TableSummaryRow<Trailing: View>: View {
     let count: String
     let category: String
+    let label: String
     private let trailing: Trailing
 
-    /// A row that says `count` and `category`, with `trailing` at its trailing side.
-    init(count: String, category: String, @ViewBuilder trailing: () -> Trailing) {
+    /// A row that says `count` and `category`, with `trailing` at its trailing side, read by VoiceOver under `label`.
+    init(count: String, category: String, label: String = "Souhrn", @ViewBuilder trailing: () -> Trailing) {
         self.count = count
         self.category = category
+        self.label = label
         self.trailing = trailing()
     }
 
@@ -131,7 +134,7 @@ struct TableSummaryRow<Trailing: View>: View {
             Hairline()
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Souhrn")
+        .accessibilityLabel(label)
     }
 
     /// The count in semibold text and the category after it in secondary text, which wrap together where the room is
@@ -151,16 +154,19 @@ struct TableSummaryRow<Trailing: View>: View {
 
 /// A total or another figure of the summary row: its label in callout and secondary text, and its value after it on
 /// the same baseline, in title 3 bold with digits of one width. Where the figure is not known, as with a rate that is
-/// not out yet, the value is muted: a word in body and tertiary text instead of a figure. A `help` is its tooltip,
+/// not out yet, the value is muted: a word in body and tertiary text instead of a figure. A `valueColor` sets a figure
+/// that is not muted in another colour than that of text, such as a difference in green. A `help` is its tooltip,
 /// which says what the figure is made of. VoiceOver reads the figure as one phrase, the label and the value.
 struct SummaryFigure: View {
     let label: String
     let value: String
     let help: String?
     let valueIsMuted: Bool
+    let valueColor: Color?
 
     /// A figure that reads `value` after `label`, with `help` as its tooltip where there is one.
-    init(label: String, value: String, help: String? = nil, valueIsMuted: Bool = false) {
+    init(label: String, value: String, help: String? = nil, valueIsMuted: Bool = false, valueColor: Color? = nil) {
+        self.valueColor = valueColor
         self.label = label
         self.value = value
         self.help = help
@@ -174,7 +180,7 @@ struct SummaryFigure: View {
                 .foregroundStyle(Palette.text2)
             Text(verbatim: value)
                 .font(valueIsMuted ? Typography.body : Typography.title3Bold)
-                .foregroundStyle(valueIsMuted ? Palette.text3 : Palette.text)
+                .foregroundStyle(valueIsMuted ? Palette.text3 : valueColor ?? Palette.text)
                 .monospacedDigit()
         }
         .fixedSize()
