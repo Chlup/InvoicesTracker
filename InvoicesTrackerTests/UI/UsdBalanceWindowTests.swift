@@ -132,7 +132,10 @@ struct UsdBalanceWindowTests {
                 f.app.screen = .usdBalance
                 try await waitUntil { f.app.usdBalanceModel.data != nil }
                 try await withAccessibilityElements {
-                    let names = [UsdBalanceText.resultName, UsdBalanceText.invoicesName, UsdBalanceText.conversionsName]
+                    let names = [
+                        UsdBalanceText.resultName, UsdBalanceText.chartName, UsdBalanceText.invoicesName,
+                        UsdBalanceText.conversionsName,
+                    ]
                     try await expectContainers(names, in: window, "Zůstatek v USD")
                     try await expectSettled(window) { windowLayoutProblems(in: window) }
                     let room = window.frame
@@ -178,6 +181,7 @@ struct UsdBalanceWindowTests {
                 try await withAccessibilityElements {
                     try await expectContainers([UsdBalanceText.emptyName], in: window, "Zůstatek v USD")
                     #expect(!containerLabels(in: window).contains(UsdBalanceText.resultName))
+                    #expect(!containerLabels(in: window).contains(UsdBalanceText.chartName))
                     let button = try #require(
                         accessibilityButton(labelled: UsdBalanceText.openInvoicesButton, in: window))
 

@@ -65,6 +65,17 @@ nonisolated enum UsdBalanceText {
     static let openInvoicesButton = "Otevřít Faktury"
     static let removeButton = "Odebrat…"
 
+    /// The name of the card of the chart.
+    static let chartName = "Vývoj kurzu"
+
+    /// The name of the choice of what the chart shows, and its two choices.
+    static let chartModeName = "Co graf ukazuje"
+    static let chartDifferenceTitle = "Rozdíl v Kč"
+    static let chartRateTitle = "Kurz USD"
+
+    /// The name of the element that steps through the days of the chart.
+    static let chartDayName = "Den v grafu"
+
     /// The first choice of the year menu of the screen.
     static let allYears = "Vše"
 

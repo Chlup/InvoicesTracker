@@ -39,6 +39,18 @@ nonisolated enum UsdTrend {
         let amountMinor: Int64
     }
 
+    /// The dollars of `holding` that are held on the day of its payment: what is left of it and what is converted
+    /// later. Zero means that it never held dollars.
+    static func receivedAndHeld(_ holding: UsdHolding) -> Int64 {
+        holding.leftMinor + laterParts(of: holding).reduce(0) { $0 + $1.amountMinor }
+    }
+
+    /// The conversions after the day of the payment. A part converted on that day is gone on that day, so it is never
+    /// held.
+    private static func laterParts(of holding: UsdHolding) -> [UsdConversionPart] {
+        holding.parts.filter { $0.date > holding.paidOn }
+    }
+
     /// One value for each day from the first payment that ever held dollars through `today`, or from the first day
     /// from which the rates are complete when some are missing before it. Empty when no dollars were ever held.
     ///
@@ -48,9 +60,8 @@ nonisolated enum UsdTrend {
         var positions: [Position] = []
         var changes: [CivilDate: [Change]] = [:]
         for holding in holdings where holding.paidOn <= today {
-            // A part of a conversion on the payment day is gone on that day, so it is never held.
-            let laterParts = holding.parts.filter { $0.date > holding.paidOn }
-            let received = holding.leftMinor + laterParts.reduce(0) { $0 + $1.amountMinor }
+            let laterParts = laterParts(of: holding)
+            let received = receivedAndHeld(holding)
             guard received > 0 else { continue }
             let position = positions.count
             positions.append(Position(baseline: UsdValuation.baseline(of: holding, rates: rates)?.rate))

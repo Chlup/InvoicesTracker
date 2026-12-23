@@ -10,11 +10,12 @@ private nonisolated enum UsdBalanceScreenMetrics {
 }
 
 /// Zůstatek v USD: the dollars kept from paid invoices and whether the exchange rate still plays in their favour. From
-/// the top: the result card (`UsdBalanceResultCard`), the table of the invoices with dollars left and the table of the
-/// conversions to crowns (`UsdBalanceTables.swift`), and the note on what the figures mean. A selection with no dollars
-/// and no conversion shows only the card that says where to mark them, with a way to Faktury. The title and the line
-/// under it are the shell's, and so is the menu of the screen's year in the toolbar. The texts are the builder's
-/// (`UsdBalanceBuilder`); a load that fails shows its line in place of the page.
+/// the top: the result card (`UsdBalanceResultCard`), the chart of the development of the rate (`UsdTrendChart`), the
+/// table of the invoices with dollars left and the table of the conversions to crowns (`UsdBalanceTables.swift`), and
+/// the note on what the figures mean. A selection with no dollars and no conversion shows only the card that says
+/// where to mark them, with a way to Faktury. The title and the line under it are the shell's, and so is the menu of
+/// the screen's year in the toolbar. The texts are the builder's (`UsdBalanceBuilder`); a load that fails shows its
+/// line in place of the page.
 ///
 /// The model is the app's (`AppModel.usdBalanceModel`), so that the chosen year stays while other screens are shown.
 /// The screen has it load when it appears, when the model is replaced and whenever the screens load again
@@ -44,6 +45,12 @@ struct UsdBalanceScreen: View {
                 emptyCard(title: title, text: text)
             case .content:
                 UsdBalanceResultCard(data: data)
+                if let chart = data.chart {
+                    @Bindable var model = model
+                    UsdTrendChart(data: chart, mode: $model.chartMode)
+                        // The box of a day can reach over the table under the card.
+                        .zIndex(1)
+                }
                 if !data.invoices.isEmpty {
                     UsdInvoiceTable(data: data) { row in
                         app.openInvoice(row.id, year: row.issueYear)

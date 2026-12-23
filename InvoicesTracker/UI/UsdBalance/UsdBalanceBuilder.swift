@@ -60,7 +60,9 @@ nonisolated enum UsdBalanceBuilder {
             conversionTotal: UsdBalanceText.usd(conversions.reduce(Int64(0)) { $0 + $1.amountMinor }),
             conversionDifference: signed(totalDifference),
             conversionDifferenceTone: UsdRateTone(differenceKc: totalDifference),
-            note: note(words))
+            note: note(words),
+            chart: UsdTrendChartBuilder.build(
+                holdings: selected, rates: input.rates, fxStates: input.fxStates, words: words, today: input.today))
     }
 
     /// `holding` with its baseline and whether that is only approximate.

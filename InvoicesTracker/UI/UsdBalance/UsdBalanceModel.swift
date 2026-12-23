@@ -23,6 +23,9 @@ final class UsdBalanceModel {
         }
     }
 
+    /// What the chart shows. Like the year it is the screen's own, is not stored and starts anew with a new model.
+    var chartMode = UsdTrendMode.difference
+
     /// The dollars of the invoices as the last load found them.
     private(set) var ledger = UsdLedger(holdings: [])
 
