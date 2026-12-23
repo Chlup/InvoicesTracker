@@ -28,8 +28,8 @@ extension Database {
     /// Changes the settings of `year` with `change` and saves them, in one transaction: no other write comes in
     /// between, so a change of one field never undoes a change of another that was made meanwhile. A year that has none
     /// stored is changed from the settings `yearSettings(_:)` gives it. The year of the settings stays `year`. A result
-    /// the tax engine would refuse is refused with `SQLiteError.constraint` and nothing is changed. Returns the settings
-    /// as saved.
+    /// the tax engine would refuse is refused with `SQLiteError.constraint` and nothing is changed. Returns the
+    /// settings as saved.
     @discardableResult
     func updateYearSettings(_ year: Int, _ change: @Sendable (inout YearSettings) -> Void) throws -> YearSettings {
         try write { connection in

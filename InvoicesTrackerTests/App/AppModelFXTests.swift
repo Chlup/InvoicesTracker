@@ -3,8 +3,8 @@ import Testing
 @testable import InvoicesTracker
 
 /// How a year converts its income in other currencies: what it can use (`fxState(year:)`), the choice
-/// (`setFXMethod(_:year:keepingLaterYears:)`), and the payments converted again whenever the method a year uses may have changed — a
-/// payment recorded or removed, an invoice edited or deleted, an import. The data is invented, the ČNB rates of dollars
+/// (`setFXMethod(_:year:keepingLaterYears:)`), and the payments converted again whenever the method a year uses may
+/// have changed — a payment recorded or removed, an invoice edited or deleted, an import. The data is invented, the ČNB rates of dollars
 /// and euros are those of the fixtures of 2025 and 2026, and the clock is at noon of 17. 10. 2026: 2026 is the current
 /// year, whose uniform rate is not published yet, and 2025 has the uniform rates that ship with the app (1 USD =
 /// 21,84 Kč, 1 EUR = 24,66 Kč). In every expected string `\u{00A0}` is the no-break space.
