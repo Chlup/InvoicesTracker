@@ -979,12 +979,6 @@ final class AppModel {
         choose(.openInvoice(id, year: year))
     }
 
-    /// Shows Zůstatek v USD with all years.
-    func showUsdBalance() {
-        usdBalanceModel.selectedYear = nil
-        screen = .usdBalance
-    }
-
     /// Whether Hledat (⌘F) can focus the search field of Faktury: Faktury is shown with its list, not the editor, and
     /// neither a sheet nor the lock after inactivity is over the window or over Faktury, as the field is behind it
     /// then.
