@@ -3,7 +3,8 @@ import SwiftUI
 /// The detail of one invoice, in the panel of the page at the right of the table (`DetailPanel`): its number and status
 /// in the header and under them the buttons for what can be done with it, then the client, the amount and the items,
 /// the dates, the VAT and the ČNB rate of the DUZP, the payment with what it leaves after the levies and what it adds
-/// to the levies of its year (or what a payment would add and leave), and Smazat fakturu….
+/// to the levies of its year (or what a payment would add and leave), and Smazat fakturu…. Between the payment and the
+/// levies, an invoice whose money can be held in dollars has "Zůstává v USD" (`UsdFlagSection`).
 ///
 /// A draft is issued, edited and shown as a PDF; an invoice that waits for its payment is marked paid, edited and
 /// shown; one that has a payment has the payment changed and is shown. A paid invoice is not edited, only its payment,
@@ -40,6 +41,12 @@ struct InvoiceDetailCard: View {
     /// Smazat fakturu….
     let delete: () -> Void
 
+    /// The box "Zůstává v USD" was pressed, with what it should be now.
+    let setKeptInUSD: (Bool) -> Void
+
+    /// "Otevřít Zůstatek v USD".
+    let showUsdBalance: () -> Void
+
     var body: some View {
         DetailPanel(
             title: detail.number, pill: (text: detail.statusLabel, tone: detail.status.pillTone), close: close,
@@ -53,7 +60,7 @@ struct InvoiceDetailCard: View {
             figure
             DetailFacts(detail.facts)
             if let payment = detail.payment {
-                PaymentSection(payment: payment)
+                paymentSections(payment)
             }
             if let estimate = detail.estimate {
                 Note(.attention, icon: .info, text: estimate)
@@ -106,6 +113,20 @@ struct InvoiceDetailCard: View {
             context: detail.itemLines.isEmpty ? nil : detail.itemLines.joined(separator: "\n"))
     }
 
+    /// "Platba", then "Zůstává v USD" for an invoice whose money can be held in dollars, then what the payment adds to
+    /// the levies, as far apart as the cards of a page are.
+    private func paymentSections(_ payment: PaymentDetail) -> some View {
+        VStack(alignment: .leading, spacing: DesignMetrics.cardSpacing) {
+            PaymentSection(payment: payment)
+            if let usd = detail.usd {
+                UsdFlagSection(usd: usd, setKept: setKeptInUSD, showBalance: showUsdBalance)
+            }
+            if let effect = payment.effect {
+                EffectSection(effect: effect)
+            }
+        }
+    }
+
     /// The way into deleting the invoice, under a hairline at the end of the card, a red capsule that asks first.
     private var deletion: some View {
         DetailSection {
@@ -125,28 +146,23 @@ struct InvoiceDetailCard: View {
 
 /// "Platba": the day and the amount received, the income in crowns and how it was converted, and in the same box on
 /// the inset background, under a rule, what the payment leaves of it after the levies ("Čistý příjem"); under the box
-/// a line that says so when the payment is dated after today, and then the levies the payment adds to. The row of the
-/// net income is there exactly when the levies are.
+/// a line that says so when the payment is dated after today. The row of the net income is there exactly when the
+/// levies the payment adds to are.
 private struct PaymentSection: View {
     let payment: PaymentDetail
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignMetrics.cardSpacing) {
-            DetailSection(label: "Platba") {
-                Text("Platba")
-                    .font(Typography.bodySemibold)
-                    .foregroundStyle(Palette.text)
-                    .accessibilityAddTraits(.isHeader)
-                box
-                if let later = payment.laterNote {
-                    Text(verbatim: later)
-                        .font(Typography.callout)
-                        .foregroundStyle(Palette.orangeText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if let effect = payment.effect {
-                EffectSection(effect: effect)
+        DetailSection(label: "Platba") {
+            Text("Platba")
+                .font(Typography.bodySemibold)
+                .foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+            box
+            if let later = payment.laterNote {
+                Text(verbatim: later)
+                    .font(Typography.callout)
+                    .foregroundStyle(Palette.orangeText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

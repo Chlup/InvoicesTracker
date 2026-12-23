@@ -150,8 +150,10 @@ struct ContainerNamesTests {
                 try await waitUntil { window.title == "Faktury" }
                 try await withAccessibilityElements {
                     try await expectContainers(
-                        ["Které faktury", "Seznam faktur", "Souhrn", "Detail faktury", "Platba", "Dopad na odvody"],
-                        in: window, "Faktury")
+                        [
+                            "Které faktury", "Seznam faktur", "Souhrn", "Detail faktury", "Platba", "Zůstává v USD",
+                            "Dopad na odvody",
+                        ], in: window, "Faktury")
                 }
             }
         }

@@ -68,7 +68,9 @@ struct InvoiceDetailCardTests {
             detail: detail, issueProblem: issueProblem, isIssuing: isIssuing,
             close: { presses.names.append("close") }, pay: { presses.names.append("pay") },
             issue: { presses.names.append("issue") }, edit: { presses.names.append("edit") },
-            showPDF: { presses.names.append("showPDF") }, delete: { presses.names.append("delete") })
+            showPDF: { presses.names.append("showPDF") }, delete: { presses.names.append("delete") },
+            setKeptInUSD: { presses.names.append("kept \($0)") },
+            showUsdBalance: { presses.names.append("usdBalance") })
     }
 
     /// The states of an invoice that the buttons of the detail depend on.
@@ -278,6 +280,140 @@ struct InvoiceDetailCardTests {
                     #expect(button.isAccessibilityEnabled?() != false, "\(name) is off")
                 }
             }
+        }
+    }
+
+    // MARK: Zůstává v USD
+
+    /// The detail of 14 350,00 USD paid on 2. 10. 2026, which the person keeps in dollars when `kept`, with what its
+    /// payment adds to the levies.
+    static func dollarDetail(kept: Bool) -> InvoiceDetail {
+        var invoice = SearchFixtures.dollarInvoice()
+        invoice.id = 10
+        var input = InvoiceDetailInput(
+            invoice: invoice, asOf: civilDate("2026-10-17"), statusDay: civilDate("2026-10-17"), duzpRate: nil,
+            paymentEffect: ReceiptEffect(
+                receipt: Receipt(
+                    day: civilDate("2026-10-02"), czkNetHalere: 30_572_675, czkVatHalere: 0, source: .invoice(10)),
+                tax: 675, social: 723, health: 304, total: 1_702),
+            estimate: nil)
+        input.usdHolding = UsdHolding(
+            invoiceID: 10, number: invoice.number, numberDigits: invoice.number, clientName: invoice.client.name,
+            issueDate: invoice.issueDate, paidOn: civilDate("2026-10-02"), receivedMinor: 1_435_000,
+            conversion: .cnbDaily, rate: storedRate("USD", "21.305", declaredOn: "2026-10-02"), isProvisional: false,
+            isKept: kept, parts: [])
+        return InvoiceDetailBuilder.build(input)
+    }
+
+    /// The checkbox "Zůstává v USD" of `window`.
+    private func usdBox(in window: NSWindow) -> AnyObject? {
+        accessibilityElement(role: .checkBox, labelled: "Zůstává v USD", in: window)
+    }
+
+    /// Whether the checkbox `box` is checked, as VoiceOver reads it.
+    private func isChecked(_ box: AnyObject) -> Bool {
+        let value: (() -> Any?)? = box.accessibilityValue
+        return (value?() ?? nil) as? Int == 1
+    }
+
+    /// The section stands after the payment and before the effect on the levies; its box is as the detail says, and a
+    /// press asks for the opposite; the link asks for Zůstatek v USD.
+    @Test(arguments: [false, true])
+    func theSectionOfTheDollarsStandsBetweenThePaymentAndItsEffect(kept: Bool) async throws {
+        let presses = Presses()
+
+        try await withHostedView(
+            card(of: Self.dollarDetail(kept: kept), presses: presses), size: CGSize(width: 400, height: 1_000)
+        ) { window in
+            try await withAccessibilityElements {
+                try await waitUntil { usdBox(in: window) != nil }
+
+                let box = try #require(usdBox(in: window))
+                let frame = try #require(box.accessibilityFrame?())
+                let payment = try #require(frameOfText(startingWith: "2.\u{00A0}10.\u{00A0}2026 · ", in: window))
+                let effect = try #require(
+                    accessibilityElement(labelled: "Dopad na odvody", in: window)?.accessibilityFrame?())
+                #expect(reads(frame, after: payment), "\(payment) \(frame)")
+                #expect(reads(effect, after: frame), "\(frame) \(effect)")
+                #expect(isChecked(box) == kept)
+                #expect(box.accessibilityPerformPress?() == true)
+                try await waitUntil { presses.names == ["kept \(!kept)"] }
+                let link = try #require(accessibilityElement(labelled: "Otevřít Zůstatek v USD", in: window))
+                #expect(link.accessibilityPerformPress?() == true)
+                #expect(presses.names.last == "usdBalance")
+            }
+        }
+    }
+
+    /// A detail of an invoice that cannot hold dollars has neither the box nor the link.
+    @Test func aDetailWithoutDollarsHasNoSectionOfThem() async throws {
+        try await withHostedView(
+            card(of: detail(paymentEffect: levies)), size: CGSize(width: 400, height: 1_000)
+        ) { window in
+            try await withAccessibilityElements {
+                try await waitUntil { accessibilityButton(labelled: "Zobrazit PDF", in: window) != nil }
+                try await layOut(window)
+
+                #expect(usdBox(in: window) == nil)
+                #expect(accessibilityElement(labelled: "Otevřít Zůstatek v USD", in: window) == nil)
+            }
+        }
+    }
+
+    /// On Faktury a press of the box saves at once, and the box shows what is stored, also when the write fails; the
+    /// link leads to Zůstatek v USD with all years.
+    @Test func theBoxOfTheScreenShowsWhatIsStoredAndTheLinkOpensAllYears() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                f.app.pendingDetailInvoiceID = 10
+                f.app.screen = .invoices
+                try await waitUntil { window.title == "Faktury" }
+                try await withAccessibilityElements {
+                    try await waitUntil { usdBox(in: window) != nil }
+                    #expect(try isChecked(#require(usdBox(in: window))) == false)
+
+                    #expect(usdBox(in: window)?.accessibilityPerformPress?() == true)
+
+                    try await waitUntil { usdBox(in: window).map { isChecked($0) } == true }
+                    let holding = try await f.database.usdHolding(ofInvoice: 10, today: f.app.today)
+                    #expect(holding?.isKept == true)
+
+                    try await refuseEveryChangeOfTheMarks(in: f.database)
+                    #expect(usdBox(in: window)?.accessibilityPerformPress?() == true)
+                    // The alert says that it could not be saved; the box behind it keeps what is stored.
+                    try await waitUntil { window.attachedSheet.map { closeButton(of: $0) != nil } == true }
+                    try await layOut(window)
+                    #expect(try isChecked(#require(usdBox(in: window))))
+                    let sheet = try #require(window.attachedSheet)
+                    try #require(closeButton(of: sheet)).performClick(nil)
+                    try await waitUntil { window.attachedSheet == nil }
+
+                    f.app.usdBalanceModel.selectedYear = 2025
+                    let link = try #require(accessibilityElement(labelled: "Otevřít Zůstatek v USD", in: window))
+                    #expect(link.accessibilityPerformPress?() == true)
+                    try await waitUntil { window.title == "Zůstatek v USD" }
+                    #expect(f.app.usdBalanceModel.selectedYear == nil)
+                }
+            }
+        }
+    }
+
+    /// The button Zavřít of the alert in `sheet`.
+    private func closeButton(of sheet: NSWindow) -> NSButton? {
+        func first(under view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == "Zavřít" {
+                return button
+            }
+            return view.subviews.lazy.compactMap { first(under: $0) }.first
+        }
+        return sheet.contentView.flatMap { first(under: $0) }
+    }
+
+    /// Makes the database refuse to take a mark away, so that unchecking the box fails.
+    private nonisolated func refuseEveryChangeOfTheMarks(in database: Database) async throws {
+        try await database.write { connection in
+            try connection.run(
+                "CREATE TRIGGER no_unmark BEFORE DELETE ON usd_kept BEGIN SELECT RAISE(ABORT, 'no'); END")
         }
     }
 

@@ -87,6 +87,17 @@ struct LinkRoleTests {
             "Zrušit hledání", in: SearchLineView(line: line, showYear: { _ in }, clear: {}).padding(24))
     }
 
+    /// Otevřít Zůstatek v USD in the section "Zůstává v USD" of the detail of an invoice is `calloutLink()` and leads
+    /// to Zůstatek v USD.
+    @Test func theLinkOfTheDetailToZustatekVUSDIsReadAsALink() async throws {
+        let detail = InvoiceDetailCardTests.dollarDetail(kept: true)
+        let card = InvoiceDetailCard(
+            detail: detail, close: {}, pay: {}, issue: {}, edit: {}, showPDF: {}, delete: {}, setKeptInUSD: { _ in },
+            showUsdBalance: {})
+
+        try await expectLink("Otevřít Zůstatek v USD", in: card, size: CGSize(width: 400, height: 1_000))
+    }
+
     /// Zobrazit dopad v Přehledu at the foot of the impact panel of Zálohy a odpočty is `calloutLink()` and leads to
     /// Přehled.
     @Test func theLinkOfTheImpactPanelIsReadAsALink() async throws {

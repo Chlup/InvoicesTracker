@@ -107,6 +107,9 @@ final class InvoicesModel {
     /// "Vystavit" is off meanwhile, and a press of it does nothing.
     private(set) var isIssuing = false
 
+    /// Whether a press of "Zůstává v USD" is being written.
+    @ObservationIgnored private var isSettingKeptInUSD = false
+
     private let app: AppModel
 
     /// The invoices of the last load, by id, which a click on a row opens without waiting for the database.
@@ -228,7 +231,8 @@ final class InvoicesModel {
     /// detail and the list always agree: an invoice that is paid and counts as income gets the effect of its payment,
     /// and one that is not paid and not in review gets the estimate of a payment on the day its money is expected. An
     /// invoice that is not there any more (deleted meanwhile) closes the detail. A figure that cannot be worked out is
-    /// logged and left out; the rest of the detail shows.
+    /// logged and left out; the rest of the detail shows. The dollars of the invoice and the rates that value them are
+    /// read only for an invoice that can hold dollars (`Invoice.canHoldUSD`), and nothing is downloaded for them.
     func loadDetail() async {
         detailLoadsStarted += 1
         let thisLoad = detailLoadsStarted
@@ -258,6 +262,10 @@ final class InvoicesModel {
             }
             if let payment = invoice.payment, !invoice.currency.isCZK {
                 input.usesComputedRate = try await app.fxState(year: payment.date.year).usesComputedRate
+            }
+            if invoice.canHoldUSD, let holding = try await database.usdHolding(ofInvoice: id, today: today) {
+                input.usdHolding = holding
+                input.usdRates = UsdRates(rows: try await database.usdRateRows(from: holding.paidOn, through: today))
             }
             guard thisLoad == detailLoadsStarted, openInvoiceID == id else { return }
             openInvoice = invoice
@@ -397,6 +405,31 @@ final class InvoicesModel {
         }
     }
 
+    // MARK: Zůstává v USD
+
+    /// What the alert says when the box "Zůstává v USD" cannot be saved.
+    nonisolated static let keptInUSDFailedText = "Změnu „Zůstává v USD“ se nepodařilo uložit."
+
+    /// The box "Zůstává v USD" of the open invoice was pressed: saves at once that its money is, or is no longer, kept
+    /// in dollars, tells the app of the write and loads the detail again, so that the box shows what is stored. A press
+    /// that is refused, as the invoice cannot be marked any more, only loads the detail again. A write that fails is
+    /// logged and said in the alert of the screen. A press while one is being written does nothing.
+    func setKeptInUSD(_ kept: Bool) async {
+        guard !isSettingKeptInUSD, let id = openInvoiceID else { return }
+        isSettingKeptInUSD = true
+        defer { isSettingKeptInUSD = false }
+        do {
+            guard let database = app.database else { throw VaultError.locked }
+            if try await database.setKeptInUSD(kept, invoiceID: id, today: app.today) {
+                await app.didWrite()
+            }
+        } catch {
+            AppModel.log("Saving that an invoice is kept in dollars", failedWith: error)
+            actionFailure = Self.keptInUSDFailedText
+        }
+        await loadDetail()
+    }
+
     // MARK: Deleting
 
     /// What the dialog that deletes the invoice with `id` says, with what its payment adds to the levies, or nil when
@@ -412,7 +445,8 @@ final class InvoicesModel {
         if let payment = invoice.payment, InvoiceDetailBuilder.countsAsIncome(invoice) {
             levies = await effect(of: payment, for: invoice)
         }
-        return InvoiceDetailBuilder.deletion(of: invoice, effect: levies)
+        return InvoiceDetailBuilder.deletion(
+            of: invoice, effect: levies, holding: try await usdHolding(of: invoice, in: database))
     }
 
     /// Deletes the invoice with `id` when `typed` is its number (or the digits of it), in one call on the database; the
@@ -451,7 +485,8 @@ final class InvoicesModel {
             if InvoiceDetailBuilder.countsAsIncome(invoice) {
                 levies = await effect(of: payment, for: invoice)
             }
-            return InvoiceDetailBuilder.paymentRemoval(of: invoice, effect: levies)
+            return InvoiceDetailBuilder.paymentRemoval(
+                of: invoice, effect: levies, holding: try await usdHolding(of: invoice, in: database))
         } catch {
             AppModel.log("Preparing to remove a payment", failedWith: error)
             return nil
@@ -492,6 +527,13 @@ final class InvoicesModel {
         }
         return InvoiceDocument.make(
             invoice: invoice, supplier: try await database.supplier(), accounts: try await database.bankAccounts())
+    }
+
+    /// What `invoice` holds in dollars, which the dialogs that take its payment say, or nil when it holds nothing that
+    /// could be kept. An invoice that cannot hold dollars is not asked about.
+    private func usdHolding(of invoice: Invoice, in database: Database) async throws -> UsdHolding? {
+        guard invoice.canHoldUSD else { return nil }
+        return try await database.usdHolding(ofInvoice: invoice.id, today: app.today)
     }
 
     /// The invoice that an action was asked for is not there any more: its detail, if it is open, closes, and the

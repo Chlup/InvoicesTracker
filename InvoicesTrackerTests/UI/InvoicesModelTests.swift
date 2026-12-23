@@ -1280,6 +1280,175 @@ struct InvoicesModelTests {
             ])
     }
 
+    // MARK: Zůstává v USD
+
+    /// The invoice 20260901 of the sample year: 14 350,00 USD paid on 2. 10. 2026, not marked as kept in dollars.
+    private static let dollarID: Int64 = 10
+
+    /// The app of `makeApp` with the model on Faktury, the detail of the dollar invoice open and loaded.
+    private func dollarDetail(in directory: URL) async throws -> (AppModel, Database, InvoicesModel) {
+        let app = try await makeApp(in: directory)
+        let model = await loadedModel(of: app)
+        model.click(Self.dollarID)
+        await model.loadDetail()
+        return (app, try #require(app.database), model)
+    }
+
+    /// Runs `statements` on the database, as a change of the data outside the app could.
+    private nonisolated func execute(_ statements: [String], in database: Database) async throws {
+        try await database.write { connection in
+            for statement in statements {
+                try connection.run(statement)
+            }
+        }
+    }
+
+    /// Records a conversion of `amount` cents on 10. 10. 2026 and returns its id.
+    private func convert(_ amount: Int64, app: AppModel, in database: Database) async throws -> Int64 {
+        let recording = try await UsdBalanceRepositoryTests.record(
+            amount, on: civilDate("2026-10-10"), today: app.today, in: database)
+        guard case .recorded(let id) = recording else {
+            Issue.record("Not recorded: \(recording)")
+            return 0
+        }
+        return id
+    }
+
+    @Test func aPressOfTheBoxIsSavedAtOnceAndTheSectionFollows() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        #expect(model.detail?.usd?.isChecked == false)
+        let changes = app.changeCount
+
+        await model.setKeptInUSD(true)
+
+        #expect(try await database.usdHolding(ofInvoice: Self.dollarID, today: app.today)?.isKept == true)
+        #expect(model.detail?.usd?.isChecked == true)
+        #expect(model.detail?.usd?.left == "14\u{00A0}350,00\u{00A0}USD")
+        #expect(model.detail?.usd?.difference?.label == "Směna dnes proti dni přijetí")
+        #expect(app.changeCount == changes + 1)
+
+        await model.setKeptInUSD(false)
+
+        #expect(try await database.usdHolding(ofInvoice: Self.dollarID, today: app.today)?.isKept == false)
+        #expect(model.detail?.usd?.isChecked == false)
+        #expect(app.changeCount == changes + 2)
+        #expect(model.actionFailure == nil)
+    }
+
+    @Test func aPressThatCannotBeSavedSaysSoAndTheBoxStaysAsStored() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        try await execute(
+            ["CREATE TRIGGER no_mark BEFORE INSERT ON usd_kept BEGIN SELECT RAISE(ABORT, 'no'); END"], in: database)
+        let changes = app.changeCount
+
+        await model.setKeptInUSD(true)
+
+        #expect(model.actionFailure == "Změnu „Zůstává v USD“ se nepodařilo uložit.")
+        #expect(model.detail?.usd?.isChecked == false)
+        #expect(app.changeCount == changes)
+    }
+
+    /// The invoice was converted whole after its detail was loaded: the press is refused, nothing is written and the
+    /// detail shows the box off for good.
+    @Test func aPressThatIsRefusedOnlyLoadsTheDetailAgain() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        try await database.setKeptInUSD(true, invoiceID: Self.dollarID, today: app.today)
+        _ = try await convert(1_435_000, app: app, in: database)
+        let changes = app.changeCount
+
+        await model.setKeptInUSD(true)
+
+        #expect(model.actionFailure == nil)
+        #expect(app.changeCount == changes)
+        #expect(model.detail?.usd?.isEnabled == false)
+        #expect(model.detail?.usd?.isChecked == false)
+    }
+
+    @Test func aSecondPressWhileOneIsBeingWrittenDoesNothing() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        let changes = app.changeCount
+
+        let first = Task { await model.setKeptInUSD(true) }
+        let second = Task { await model.setKeptInUSD(false) }
+        await first.value
+        await second.value
+
+        #expect(try await database.usdHolding(ofInvoice: Self.dollarID, today: app.today)?.isKept == true)
+        #expect(app.changeCount == changes + 1)
+    }
+
+    @Test func anOpenInvoiceShowsAConversionThatWasRemovedElsewhere() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        try await database.setKeptInUSD(true, invoiceID: Self.dollarID, today: app.today)
+        let conversion = try await convert(535_000, app: app, in: database)
+        await app.didWrite()
+        await model.load()
+        #expect(model.detail?.usd?.converted?.total == "5\u{00A0}350,00\u{00A0}USD")
+
+        try await database.removeUsdConversion(id: conversion)
+        await app.didWrite()
+        await model.load()
+
+        #expect(model.detail?.usd?.converted == nil)
+        #expect(model.detail?.usd?.left == "14\u{00A0}350,00\u{00A0}USD")
+    }
+
+    /// The three tables of the dollars are taken away, so that any read of them fails: the list loads, and so does the
+    /// detail of an invoice in crowns and of one in dollars that is not paid. That of the paid dollar invoice then
+    /// cannot load, which shows that the tables are gone.
+    @Test func neitherTheListNorAnInvoiceThatCannotHoldDollarsReadsTheirTables() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        try await execute(
+            ["usd_conversion_part", "usd_conversion", "usd_kept"].map { "DROP TABLE \($0)" }, in: database)
+
+        let model = await loadedModel(of: app)
+
+        #expect(model.errorText == nil)
+        #expect(model.data?.rows.count == 12)
+        model.click(11)
+        await model.loadDetail()
+        #expect(model.detail?.payment?.effect != nil)
+        #expect(model.detail?.usd == nil)
+        model.click(12)
+        await model.loadDetail()
+        #expect(model.detail?.estimate != nil)
+        #expect(model.detail?.usd == nil)
+        model.click(Self.dollarID)
+        await model.loadDetail()
+        #expect(model.detail?.payment?.effect == nil)
+    }
+
+    /// Both dialogs say what the invoice loses of its dollars and of the conversions.
+    @Test func theDeletionAndTheRemovalOfAPaymentNameWhatTheDollarsLose() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let (app, database, model) = try await dollarDetail(in: directory)
+        try await database.setKeptInUSD(true, invoiceID: Self.dollarID, today: app.today)
+        _ = try await convert(535_000, app: app, in: database)
+        let loss =
+            "Zůstatek v USD klesne o 9\u{00A0}000,00\u{00A0}USD. "
+            + "Směny na Kč se zmenší o 5\u{00A0}350,00\u{00A0}USD, které se vzaly z této faktury."
+
+        let deletion = try #require(try await model.deletionSummary(for: Self.dollarID))
+        let removal = try #require(await model.paymentRemovalSummary(for: Self.dollarID))
+
+        #expect(deletion.lines.contains(loss))
+        #expect(removal.lines.contains(loss))
+    }
+
     // MARK: A load that fails
 
     @Test func aLoadThatFailsShowsAShortLineInsteadOfTheTable() async throws {
