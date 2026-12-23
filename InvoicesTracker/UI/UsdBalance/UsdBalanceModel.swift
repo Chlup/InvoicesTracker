@@ -38,7 +38,7 @@ final class UsdBalanceModel {
     /// How the years the last load listed convert their income.
     private var loadedStates: [YearFXState] = []
 
-    /// The today of the last load.
+    /// The today of the last load, or nil while there is none that succeeded.
     @ObservationIgnored private var loadedDay: CivilDate?
 
     /// How many loads have started. Only the latest one may show its result.
@@ -93,6 +93,8 @@ final class UsdBalanceModel {
             ledger = UsdLedger(holdings: [])
             rates = UsdRates(rows: [])
             loadedStates = []
+            // Nothing is loaded, so a choice of a year must not build a page of no data in place of the line.
+            loadedDay = nil
             data = nil
             errorText = UsdBalanceText.loadFailure
         }
@@ -114,7 +116,7 @@ final class UsdBalanceModel {
         return Set(source.rates.missingYears(from: first, through: today, expectedNewest: expected))
     }
 
-    /// Builds `data` for the selected year from what the last load found. Nothing while there is no load.
+    /// Builds `data` for the selected year from what the last load found. Nothing while there is no load to build from.
     private func rebuild() {
         guard let loadedDay else { return }
         data = UsdBalanceBuilder.build(

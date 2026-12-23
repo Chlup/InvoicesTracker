@@ -146,6 +146,30 @@ struct UsdBalanceWindowTests {
         }
     }
 
+    @Test func aWriteChangesWhatTheOpenScreenShows() async throws {
+        try await EditorFixture.with { f in
+            let olderID = try await Self.keepDollars(of: f)
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                f.app.screen = .usdBalance
+                try await waitUntil { f.app.usdBalanceModel.data != nil }
+                let row = try #require(f.app.usdBalanceModel.data?.invoices.first { $0.id == olderID })
+                try await withAccessibilityElements {
+                    try await waitUntil {
+                        accessibilityButton(labelled: row.accessibilityLabel, in: window) != nil
+                    }
+
+                    #expect(try await f.database.setKeptInUSD(false, invoiceID: olderID, today: f.app.today))
+                    await f.app.didWrite()
+
+                    try await waitUntil {
+                        accessibilityButton(labelled: row.accessibilityLabel, in: window) == nil
+                    }
+                    #expect(f.app.usdBalanceModel.data?.invoices.map(\.id) == [10])
+                }
+            }
+        }
+    }
+
     @Test func theEmptyStateLeadsToFaktury() async throws {
         try await EditorFixture.with { f in
             try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in

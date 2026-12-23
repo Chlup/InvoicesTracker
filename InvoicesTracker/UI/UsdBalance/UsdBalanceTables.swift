@@ -1,7 +1,10 @@
 import SwiftUI
 
 /// The widths of the columns of the two tables of Zůstatek v USD, in points: the least width of each and its share of
-/// the room beyond them (`TableColumnSharing`), as the prototype draws the two grids.
+/// the room beyond them (`TableColumnSharing`). They are those of the two grids of the prototype but for three, as at
+/// the smallest window the prototype's columns cut "9 000,00 USD" short after the "z 10 000,00 ·" before it: the
+/// dollar columns are 196 wide in place of 172 for the invoices and 160 for the conversions, and Odběratel gives up
+/// room for that, 96 in place of 110.
 nonisolated enum UsdTableColumns {
     /// The space between two columns.
     static let gap: CGFloat = 10

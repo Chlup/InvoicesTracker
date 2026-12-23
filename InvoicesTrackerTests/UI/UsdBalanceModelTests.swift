@@ -51,6 +51,15 @@ struct UsdBalanceModelTests {
         (CNBEndpoints.yearly(year), Data(try cnbFixture("cnb_rok_\(fixture)").utf8))
     }
 
+    /// Gives the payment of the invoice with `id` the day 30. 2. 2026, which does not exist, as a change of the data
+    /// outside the app could write it. The data cannot be read then.
+    private nonisolated func storeADayThatIsNone(asPaymentOf id: Int64, in database: Database) async throws {
+        try await database.write { connection in
+            try connection.run(
+                "UPDATE payment SET date = ? WHERE invoice_id = ?", [.text("2026-02-30"), .integer(id)])
+        }
+    }
+
     // MARK: The year
 
     @Test func theScreenStartsAtAllYearsAndListsTheYearsByPaymentDayNewestFirst() async throws {
@@ -134,7 +143,45 @@ struct UsdBalanceModelTests {
         }
     }
 
+    @Test func aRestoreStartsAtAllYearsAgain() async throws {
+        try await Self.withApp { app, database in
+            try await Self.store("20260301", paid: "2026-03-02", in: database, app: app)
+            _ = try await app.backUpNow()
+            let backup = try #require(try app.backups.localBackups().first)
+            let model = app.usdBalanceModel
+            await model.load()
+            model.selectedYear = 2026
+
+            _ = try await app.restoreWhileOpen(from: backup.url, recoveryCode: nil)
+
+            #expect(app.usdBalanceModel !== model)
+            #expect(app.usdBalanceModel.selectedYear == nil)
+            #expect(app.usdBalanceModel.data == nil)
+        }
+    }
+
     // MARK: Loading
+
+    @Test func aLoadThatFailsKeepsItsLineWhicheverYearIsChosenAfter() async throws {
+        try await Self.withApp { app, database in
+            let id = try await Self.store("20260301", paid: "2026-03-02", in: database, app: app)
+            let model = app.usdBalanceModel
+            await model.load()
+            model.selectedYear = 2026
+            #expect(model.data != nil)
+            try await storeADayThatIsNone(asPaymentOf: id, in: database)
+
+            await model.load()
+
+            #expect(model.data == nil)
+            #expect(model.errorText == "Zůstatek v USD se nepodařilo načíst.")
+
+            model.selectedYear = nil
+
+            #expect(model.data == nil)
+            #expect(model.errorText == "Zůstatek v USD se nepodařilo načíst.")
+        }
+    }
 
     @Test func aLaterLoadPublishesAWriteAndANewRate() async throws {
         try await Self.withApp { app, database in
@@ -156,8 +203,9 @@ struct UsdBalanceModelTests {
         }
     }
 
-    /// The first load waits for a yearly file while the data changes and a second load starts: what the second found
-    /// stays, also after the first one gets its file.
+    /// The first load waits for a yearly file while the data changes and a second load starts and finishes. The data
+    /// then changes once more, which no load is told of, and the first load gets its file: the screen keeps what the
+    /// second load found, so the first one has published nothing more.
     @Test func onlyTheNewestLoadIsPublished() async throws {
         let directory = try makeTemporaryDirectory()
         defer { removeTemporaryDirectory(directory) }
@@ -177,10 +225,12 @@ struct UsdBalanceModelTests {
         #expect(model.data?.figure == "20\u{00A0}000,00\u{00A0}USD")
         try await database.setKeptInUSD(false, invoiceID: older, today: app.today)
         let second = Task { await model.load() }
-        try await waitUntil { model.data?.figure == "10\u{00A0}000,00\u{00A0}USD" }
+        // The second load needs no yearly file: the payment it finds is of 2026, whose rates are stored.
+        await second.value
+        #expect(model.data?.figure == "10\u{00A0}000,00\u{00A0}USD")
+        try await database.setKeptInUSD(true, invoiceID: older, today: app.today)
         await gate.open()
         await first.value
-        await second.value
 
         #expect(model.data?.figure == "10\u{00A0}000,00\u{00A0}USD")
     }
@@ -197,8 +247,8 @@ struct UsdBalanceModelTests {
             await model.load()
 
             #expect(http.requests == [url])
-            #expect(model.data?.conversions.map(\.rate) != ["–"])
-            #expect(model.data?.conversions.count == 1)
+            #expect(model.data?.conversions.map(\.rate) == ["20,721"])
+            #expect(model.data?.conversions.map(\.value) == ["20\u{00A0}721\u{00A0}Kč"])
 
             await model.load()
 
