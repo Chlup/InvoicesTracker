@@ -42,6 +42,10 @@ struct UsdRateMenuWindowTests {
                     #expect(try await f.database.yearSettings(2025).incomeFXMethod == .uniform)
                     #expect(try await f.database.yearSettings(2026).incomeFXMethod == .cnbDaily)
 
+                    // The new state can show before the choice is over, while the switches still wait for it.
+                    try await waitUntil {
+                        segment("Denní", of: Self.row2025, in: menu)?.isAccessibilityEnabled?() == true
+                    }
                     _ = try #require(segment("Denní", of: Self.row2025, in: menu)).accessibilityPerformPress?()
 
                     try await waitUntil { accessibilityButton(labelled: Self.daily, in: window) != nil }
