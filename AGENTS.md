@@ -78,10 +78,11 @@ The code is layered, bottom to top:
 - **UsdBalance** (`UsdBalance/`), pure. The dollars kept from paid invoices: `UsdLedger`, with its holdings and the
   conversions, which take from the oldest payments first; `UsdRates`, the ČNB rate of a day, with the newest one
   standing in for the days after it; `UsdValuation`, the rate the income of a payment is counted by, which the dollars
-  are compared with; and `UsdTrend`, the daily series of the dollars held. `UsdBalanceRepository` reads the ledger and
-  records and removes conversions. `AppModel` holds one `usdBalanceModel`, whose year is the screen's own: it starts at
-  all years, is not stored and leaves the year of the app alone. The yearly ČNB files it lacks are asked for by the
-  rules of `RateYearFetches`, which the prediction shares.
+  are compared with, except that a provisional payment, whose income stands on a stand-in rate, is compared with the
+  ČNB rate of its own day (`UsdValuation.baseline`); and `UsdTrend`, the daily series of the dollars held.
+  `UsdBalanceRepository` reads the ledger and records and removes conversions. `AppModel` holds one `usdBalanceModel`,
+  whose year is the screen's own: it starts at all years, is not stored and leaves the year of the app alone. The
+  yearly ČNB files it lacks are asked for by the rules of `RateYearFetches`, which the prediction shares.
 - **Budget** (`Budget/`), pure. `BudgetSplit` divides a monthly net income into Náklady, Útrata, Úspory and Investice,
   each held by a share or a fixed amount of whole Kč. The choices are `AppSettings.budget` (`BudgetSettings`), and
   `AppModel` holds one `budgetModel`, as it holds `simulatorModel`. `AppModel.averageNetIncome()`

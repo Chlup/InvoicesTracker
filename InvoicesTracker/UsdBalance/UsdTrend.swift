@@ -20,10 +20,6 @@ nonisolated struct UsdHeldDays: Hashable, Sendable {
 
     /// The first day on which nothing is held again, or nil while some of the dollars are left.
     var end: CivilDate?
-
-    func contains(_ day: CivilDate) -> Bool {
-        day >= first && end.map { day < $0 } ?? true
-    }
 }
 
 /// The daily series of the dollars held. An invoice holds, from the day of its payment, the dollars left of it today

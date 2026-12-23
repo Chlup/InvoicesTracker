@@ -97,6 +97,7 @@ struct UsdFlagSection: View {
         .insetPanel(horizontal: 12, vertical: 10)
     }
 
+    /// A bar filled from the leading end with `share`, a number from 0 to 1: how much of the payment stays in dollars.
     private func bar(_ share: Double) -> some View {
         Capsule()
             .fill(Palette.sepStrong)

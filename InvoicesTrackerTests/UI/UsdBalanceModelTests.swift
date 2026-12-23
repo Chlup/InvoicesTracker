@@ -304,6 +304,34 @@ struct UsdBalanceModelTests {
         }
     }
 
+    // MARK: Removing a conversion
+
+    /// The dialog stays up while the write runs, so it can be pressed again. Every press but the first does nothing:
+    /// also one for another conversion, which the database would remove.
+    @Test func aRemovalStartedWhileAnotherRunsDoesNothing() async throws {
+        try await Self.withApp { app, database in
+            try await Self.store("20250901", paid: "2025-09-01", in: database, app: app)
+            for amount: Int64 in [100_000, 200_000] {
+                try await UsdBalanceRepositoryTests.record(
+                    amount, on: civilDate("2025-10-01"), today: app.today, in: database)
+            }
+            let model = app.usdBalanceModel
+            await model.load()
+            let ids = try await database.usdLedger(through: app.today).conversions.map(\.id)
+            try #require(ids.count == 2)
+            let version = app.reloadKey.dataVersion
+
+            async let first = model.remove(ids[0])
+            async let again = model.remove(ids[0])
+            async let other = model.remove(ids[1])
+            let removed = await [first, again, other]
+
+            #expect(removed.filter(\.self).count == 1)
+            #expect(try await UsdBalanceRepositoryTests.counts(in: database) == [1, 1, 1])
+            #expect(app.reloadKey.dataVersion == version + 1)
+        }
+    }
+
     // MARK: The way to the screen and from it
 
     @Test func showingTheBalanceSelectsAllYears() async throws {
