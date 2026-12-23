@@ -51,7 +51,8 @@ struct PreliminaryRateNoticeWindowTests {
     }
 
     /// The notice is under the banner of Přehled, Faktury, Zálohy a odpočty, Výpočet, Odhad odvodů and Rozpočet, and
-    /// not on Odběratelé, Simulátor, Import and Nastavení.
+    /// on Zůstatek v USD, which has one for each of its years, but not on Odběratelé, Simulátor, Import and
+    /// Nastavení.
     @Test func theNoticeIsOnTheScreensTheRateAffectsAndOnNoOther() async throws {
         try await EditorFixture.with { f in
             try await storeComputedRateOf2026(in: f.app)
@@ -62,7 +63,7 @@ struct PreliminaryRateNoticeWindowTests {
                         try await waitUntil { window.title == screen.header(
                             year: 2026, asOf: f.app.asOf.asOf, today: f.app.today, incomeFX: .uniform).title
                         }
-                        if screen.showsPreliminaryRateNotice {
+                        if screen.showsPreliminaryRateNotice || screen == .usdBalance {
                             try await waitUntil { showsNotice(in: window) }
                         } else {
                             // Settled: the state of the year has been read, and the notice is not there.

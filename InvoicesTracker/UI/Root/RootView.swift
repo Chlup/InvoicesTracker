@@ -96,6 +96,18 @@ private struct AppWindow: View {
                     }
                     .pagePadding([.horizontal, .top])
                 }
+                let usdNotices = usdPreliminaryRateNotices
+                if !usdNotices.isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(usdNotices, id: \.year) { notice in
+                            PreliminaryRateNotice(title: notice.title, sentence: notice.sentence) {
+                                model.selectYear(notice.year)
+                                model.showSettings(.year)
+                            }
+                        }
+                    }
+                    .pagePadding([.horizontal, .top])
+                }
                 screenContent
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -151,6 +163,21 @@ private struct AppWindow: View {
             let state = model.shownYearFX, state.year == model.asOf.year
         else { return nil }
         return PreliminaryRateNoticeText.content(state: state, today: model.today)
+    }
+
+    /// The notices of Zůstatek v USD: one for each listed year in its selection that converts at a preliminary uniform
+    /// rate, the newest first. None on another screen, and none while the screen has no data.
+    private var usdPreliminaryRateNotices: [(year: Int, title: String, sentence: String)] {
+        let usd = model.usdBalanceModel
+        guard model.screen == .usdBalance, usd.data != nil else { return [] }
+        let selected = usd.selectedYear
+        return usd.fxStates
+            .filter { selected == nil || $0.year == selected }
+            .sorted { $0.year > $1.year }
+            .compactMap { state in
+                PreliminaryRateNoticeText.content(state: state, today: model.today)
+                    .map { (year: state.year, title: $0.title, sentence: $0.sentence) }
+            }
     }
 
     /// The selected screen: Přehled, Faktury (or the invoice editor in its place), Zálohy a odpočty, Výpočet,

@@ -219,12 +219,13 @@ nonisolated struct UsdBalanceSource: Sendable {
 
 extension Database {
     /// What "Zůstatek v USD" shows as of `today`, read in one call on the database, so that no write comes in between:
-    /// the ledger, how each of its years and `selectedYear` converts its income, and the dollar rates from the first
-    /// payment that ever held dollars, in the balance or in a conversion, through `today`. There are no rates while no
-    /// payment holds any.
+    /// the ledger, how each of its years, `selectedYear` and the year of `today` converts its income, the newest first,
+    /// and the dollar rates from the first payment that ever held dollars, in the balance or in a conversion, through
+    /// `today`. There are no rates while no payment holds any.
     func usdBalanceSource(selectedYear: Int?, today: CivilDate) throws -> UsdBalanceSource {
         let ledger = try usdLedger(through: today)
         var years = Set(ledger.years)
+        years.insert(today.year)
         if let selectedYear {
             years.insert(selectedYear)
         }

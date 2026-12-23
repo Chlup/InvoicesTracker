@@ -66,7 +66,26 @@ final class UsdBalanceModel {
         return loadedStates.filter { listed.contains($0.year) }
     }
 
+    /// How `year` converts its income, as the last load found it, for a listed year and for the current year, whose
+    /// rate menu the toolbar has while no year is listed. Nil for another year, and before the first load.
+    func fxState(year: Int) -> YearFXState? {
+        loadedStates.first { $0.year == year }
+    }
+
     // MARK: Loading
+
+    /// Reads again how the years convert their income and builds the data again with it, so that the capsule and the
+    /// menu show a choice as soon as it is stored. Nothing else is taken over and no yearly file is asked for: the load
+    /// that the write of the choice starts does that. A failure is logged and leaves what was loaded.
+    func loadFXStates() async {
+        guard let database = app.database else { return }
+        do {
+            loadedStates = try await database.usdBalanceSource(selectedYear: selectedYear, today: app.today).fxStates
+            rebuild()
+        } catch {
+            AppModel.log("Reading the conversions of the years of Zůstatek v USD", failedWith: error)
+        }
+    }
 
     /// Loads the data as of today, as the type describes. A failure is logged (the domain and the code of the error
     /// alone) and shows `errorText`.

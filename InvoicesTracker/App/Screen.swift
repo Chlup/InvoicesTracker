@@ -39,8 +39,8 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
 
     /// Whether the screen shows its numbers converted at the uniform rate of the year, so that the notice that the rate
     /// is preliminary (`PreliminaryRateNotice`) stands under the banner of the window on it: Přehled, Faktury, Zálohy
-    /// a odpočty, Výpočet, Odhad odvodů and Rozpočet. Zůstatek v USD shows several years at once and has no such
-    /// notice.
+    /// a odpočty, Výpočet, Odhad odvodů and Rozpočet. This is about the one notice of the year shown: Zůstatek v USD
+    /// shows several years at once, and the window gives it a notice for each of them that converts at a computed rate.
     var showsPreliminaryRateNotice: Bool {
         switch self {
         case .overview, .invoices, .advances, .computation, .prediction, .budget: true
