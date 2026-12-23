@@ -243,6 +243,18 @@ struct UsdBalanceBuilderTests {
         #expect(data.invoiceColumns[4...5] == ["Kurz příjmu", "V Kč jako příjem"])
     }
 
+    @Test func dailyAndUniformDollarsHeldAreAveragedByTheRateOfEachYear() {
+        let holdings = [
+            Self.holding(
+                1, number: "A", paidOn: "2025-12-01", received: 100_000, rate: "23.00", conversion: .uniform),
+            Self.holding(2, number: "B", paidOn: "2026-04-01", received: 300_000, rate: "21.000"),
+        ]
+
+        #expect(
+            Self.build(holdings).comparison?.rows[1].note
+                == Self.nbsp("kurzem zvoleným pro rok platby, průměrně 21,500_Kč/USD"))
+    }
+
     @Test func severalDailyPaymentsAreAveraged() {
         let holdings = [
             Self.holding(1, number: "A", paidOn: "2026-03-02", received: 100_000, rate: "20.500"),
@@ -389,6 +401,19 @@ struct UsdBalanceBuilderTests {
         #expect(Self.build([partly(0), partly(1)]).sentence.hasSuffix(" Zčásti směněné na Kč jsou z nich 2."))
     }
 
+    @Test func fivePartlyConvertedInvoicesTakeTheFormForMany() {
+        let holdings = (1...5).map {
+            Self.holding(
+                Int64($0), number: "P\($0)", paidOn: "2026-03-0\($0 + 1)", received: 100_000,
+                parts: [(7, "2026-05-11", 10_000)])
+        }
+
+        #expect(Self.build(holdings).sentence.hasSuffix(Self.nbsp(" Zčásti směněných na Kč je z nich 5.")))
+        #expect(
+            Self.build(Array(holdings.prefix(3))).sentence
+                .hasSuffix(Self.nbsp(" Zčásti směněné na Kč jsou z nich 3.")))
+    }
+
     @Test func fiveConversionsAreCounted() {
         let one = Self.holding(
             1, number: "A", paidOn: "2026-03-02", received: 100_000,
@@ -449,6 +474,50 @@ struct UsdBalanceBuilderTests {
         #expect(
             Self.build([one], year: 2026).sentence
                 == "Všechno, co jste z plateb roku 2026 v dolarech nechali, už je směněné na Kč.")
+    }
+
+    @Test func dollarsUncheckedAfterAPartialConversionAreNotCalledConverted() {
+        let holdings = [
+            Self.holding(
+                1, number: "A", paidOn: "2026-03-02", received: 100_000, kept: false,
+                parts: [(7, "2026-05-11", 100_000)]),
+            Self.holding(
+                2, number: "B", paidOn: "2026-04-01", received: 100_000, kept: false,
+                parts: [(7, "2026-05-11", 40_000)]),
+        ]
+        let rest = "Co se nesměnilo na Kč, má v detailu faktury odškrtnuté Zůstává v USD."
+
+        #expect(Self.build(holdings).sentence == "V dolarech nic nezůstává. " + rest)
+        #expect(
+            Self.build(holdings, year: 2026).sentence == "Z plateb roku 2026 v dolarech nic nezůstává. " + rest)
+    }
+
+    @Test func aYearWithDollarsUncheckedStillSaysHowMuchThereIsInAll() {
+        let holdings = [
+            Self.holding(
+                1, number: "A", paidOn: "2026-03-02", received: 100_000, kept: false,
+                parts: [(7, "2026-05-11", 40_000)]),
+            Self.holding(2, number: "C", paidOn: "2025-12-01", received: 100_000),
+        ]
+
+        #expect(
+            Self.build(holdings, year: 2026).sentence
+                == Self.nbsp(
+                    "Z plateb roku 2026 v dolarech nic nezůstává. Co se nesměnilo na Kč, má v detailu faktury "
+                        + "odškrtnuté Zůstává v USD. Ze všech let dohromady máte 1_000,00_USD."))
+    }
+
+    // MARK: The tone of a difference
+
+    @Test func theToneAndThePillFollowTheDifferenceInWholeCrowns() {
+        #expect(UsdRateTone(differenceKc: 1) == .better)
+        #expect(UsdRateTone(differenceKc: -1) == .worse)
+        #expect(UsdRateTone(differenceKc: 0) == .same)
+        #expect(UsdRateTone(differenceKc: nil) == .same)
+        #expect([UsdRateTone.better, .worse, .same].map(\.pillTone) == [.paid, .review, .neutral])
+        #expect(UsdBalanceText.pill(.better, words: .daily) == "Kurz je výš než při přijetí")
+        #expect(UsdBalanceText.pill(.worse, words: .uniform) == "Kurz je níž než jednotný")
+        #expect(UsdBalanceText.pill(.same, words: .mixed) == "Kurz je stejný")
     }
 
     // MARK: The header

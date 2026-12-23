@@ -36,7 +36,7 @@ nonisolated enum UsdBalanceBuilder {
             state: left == 0 && conversions.isEmpty ? empty(year: input.year, leftInAll: leftInAll) : .content,
             figureLabel: input.year.map { "Zůstává v USD z plateb roku \($0)" } ?? "Zůstává v USD",
             figure: UsdBalanceText.usd(left),
-            sentence: sentence(held, year: input.year, left: left, leftInAll: leftInAll),
+            sentence: sentence(held, of: selected, year: input.year, leftInAll: leftInAll),
             canConvert: leftInAll > 0,
             words: words,
             comparison: comparison,
@@ -59,7 +59,7 @@ nonisolated enum UsdBalanceBuilder {
             conversions: conversions.map(\.row),
             conversionTotal: UsdBalanceText.usd(conversions.reduce(Int64(0)) { $0 + $1.amountMinor }),
             conversionDifference: signed(totalDifference),
-            conversionDifferenceTone: tone(totalDifference),
+            conversionDifferenceTone: UsdRateTone(differenceKc: totalDifference),
             note: note(words))
     }
 
@@ -74,6 +74,8 @@ nonisolated enum UsdBalanceBuilder {
 
     // MARK: The card
 
+    /// The card for a selection with nothing to show, which says where to mark the dollars and, for a year, how many
+    /// there are in all.
     private static func empty(year: Int?, leftInAll: Int64) -> UsdBalanceData.State {
         let title = year.map { "Z plateb roku \($0) v USD nic není" } ?? "V USD zatím nic není"
         let inAll = year != nil && leftInAll > 0 ? inAllYears(leftInAll) + " " : ""
@@ -90,8 +92,9 @@ nonisolated enum UsdBalanceBuilder {
     }
 
     /// Where the dollars held are from: the one invoice, or how many invoices and between which days, and how many of
-    /// them are partly converted. With a year selected it also names the dollars of all years when they differ.
-    private static func sentence(_ held: [Priced], year: Int?, left: Int64, leftInAll: Int64) -> String {
+    /// them are partly converted. When the `selected` payments hold none, what became of them (`nothingLeft`). With a
+    /// year selected it also names the dollars of all years when they differ.
+    private static func sentence(_ held: [Priced], of selected: [UsdHolding], year: Int?, leftInAll: Int64) -> String {
         let holdings = held.map(\.holding)
         var text: String
         if let first = holdings.first, let last = holdings.last {
@@ -105,20 +108,35 @@ nonisolated enum UsdBalanceBuilder {
                     holdings.count, one: "faktura zaplacená", few: "faktury zaplacené", many: "faktur zaplacených",
                     separator: CzechFormat.noBreakSpace)
                 text = "\(counted) od \(CzechFormat.date(first.paidOn)) do \(CzechFormat.date(last.paidOn))."
-                if partly == 1 {
-                    text += " Jedna z nich je zčásti směněná na Kč."
-                } else if partly > 1 {
-                    text += " Zčásti směněné na Kč jsou z nich \(partly)."
+                if partly > 0 {
+                    text +=
+                        " "
+                        + CzechCount.noun(
+                            for: partly, one: "Jedna z nich je zčásti směněná na Kč.",
+                            few: "Zčásti směněné na Kč jsou z nich \(partly).",
+                            many: "Zčásti směněných na Kč je z nich \(partly).")
                 }
             }
         } else {
-            let from = year.map { " z plateb roku \($0)" } ?? ""
-            text = "Všechno, co jste\(from) v dolarech nechali, už je směněné na Kč."
+            text = nothingLeft(selected, year: year)
         }
+        let left = holdings.reduce(Int64(0)) { $0 + $1.leftMinor }
         if year != nil && leftInAll != left {
             text += " " + inAllYears(leftInAll)
         }
         return text
+    }
+
+    /// Why the `selected` payments hold no dollars. They are all converted only when every one that a conversion took
+    /// from was taken whole. Otherwise the person unchecked the rest of some of them by hand, and that was never
+    /// converted.
+    private static func nothingLeft(_ selected: [UsdHolding], year: Int?) -> String {
+        if selected.allSatisfy({ $0.parts.isEmpty || $0.isWhollyConverted }) {
+            let from = year.map { " z plateb roku \($0)" } ?? ""
+            return "Všechno, co jste\(from) v dolarech nechali, už je směněné na Kč."
+        }
+        let start = year.map { "Z plateb roku \($0) v dolarech" } ?? "V dolarech"
+        return start + " nic nezůstává. Co se nesměnilo na Kč, má v detailu faktury odškrtnuté Zůstává v USD."
     }
 
     /// Today's value of the dollars held against their value when they came. Nil when none are held, when no rate is
@@ -140,8 +158,8 @@ nonisolated enum UsdBalanceBuilder {
 
         return UsdBalanceData.Comparison(
             heading: "Směna dnes proti " + words.to,
-            pill: pill(difference, words: words),
-            pillTone: pillTone(tone(difference)),
+            pill: UsdBalanceText.pill(UsdRateTone(differenceKc: difference), words: words),
+            pillTone: UsdRateTone(differenceKc: difference).pillTone,
             rows: [
                 UsdBalanceData.Line(
                     sign: "", label: "Směna dnes",
@@ -158,25 +176,7 @@ nonisolated enum UsdBalanceBuilder {
             percent: percent(difference, of: base),
             note: (perDollar > 0 ? "+" : "") + CzechFormat.rate(perDollar) + CzechFormat.noBreakSpace
                 + "Kč na každý dolar",
-            tone: tone(difference))
-    }
-
-    /// What the pill says of today's rate against the one when the money came.
-    private static func pill(_ difference: Int64, words: UsdBaselineWords) -> String {
-        switch tone(difference) {
-        case .better: "Kurz je výš než " + words.than
-        case .worse: "Kurz je níž než " + words.than
-        case .same: "Kurz je stejný"
-        }
-    }
-
-    /// Green for a better rate, the orange of attention for a worse one and grey for the same.
-    private static func pillTone(_ tone: UsdRateTone) -> PillTone {
-        switch tone {
-        case .better: .paid
-        case .worse: .review
-        case .same: .neutral
-        }
+            tone: UsdRateTone(differenceKc: difference))
     }
 
     /// The rate or rates behind the value of the dollars held when they came: the uniform rate of the one year, or the
@@ -227,6 +227,7 @@ nonisolated enum UsdBalanceBuilder {
 
     // MARK: The tables
 
+    /// The row of an invoice with dollars left, valued at the rate of its payment and at today's.
     private static func invoiceRow(_ priced: Priced, today: UsdDayRate?) -> UsdBalanceData.InvoiceRow {
         let holding = priced.holding
         let base = priced.baseHalere(holding.leftMinor).map(UsdValuation.wholeKc)
@@ -248,7 +249,7 @@ nonisolated enum UsdBalanceBuilder {
             base: crowns(base, isApproximate: priced.isApproximate),
             today: crowns(now, isApproximate: false),
             difference: shownDifference,
-            tone: tone(difference),
+            tone: UsdRateTone(differenceKc: difference),
             accessibilityLabel: "Otevřít fakturu \(holding.number), v USD zůstává \(left), "
                 + "rozdíl \(shownDifference)")
     }
@@ -287,7 +288,7 @@ nonisolated enum UsdBalanceBuilder {
                 value: crowns(value, isApproximate: isStandIn),
                 base: crowns(base, isApproximate: parts.contains { $0.priced.isApproximate }),
                 difference: signed(difference),
-                tone: tone(difference),
+                tone: UsdRateTone(differenceKc: difference),
                 from: parts.map(\.priced.holding.number).joined(separator: ", "),
                 removeAccessibilityLabel: "Odebrat směnu z " + date)
             return Conversion(row: row, amountMinor: amount, differenceKc: difference)
@@ -307,12 +308,6 @@ nonisolated enum UsdBalanceBuilder {
     /// A difference with its sign, or "–" when it is not known.
     private static func signed(_ difference: Int64?) -> String {
         difference.map(UsdBalanceText.signedKc) ?? UsdBalanceText.missing
-    }
-
-    /// The tone of a difference in whole crowns. An unknown one has none.
-    private static func tone(_ difference: Int64?) -> UsdRateTone {
-        guard let difference, difference != 0 else { return .same }
-        return difference > 0 ? .better : .worse
     }
 
     /// The note under the screen, which says what the balance is and what the rates are compared with.

@@ -33,6 +33,24 @@ nonisolated enum UsdRateTone: Sendable, Hashable {
 
     /// The same, or not known.
     case same
+
+    /// The tone of a difference in whole crowns, as it is shown. An unknown one has none.
+    init(differenceKc: Int64?) {
+        guard let differenceKc, differenceKc != 0 else {
+            self = .same
+            return
+        }
+        self = differenceKc > 0 ? .better : .worse
+    }
+
+    /// Green for a better rate, the orange of attention for a worse one and grey for the same.
+    var pillTone: PillTone {
+        switch self {
+        case .better: .paid
+        case .worse: .review
+        case .same: .neutral
+        }
+    }
 }
 
 /// Every text and figure of "Zůstatek v USD" apart from its chart.

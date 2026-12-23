@@ -81,6 +81,15 @@ nonisolated enum UsdBalanceText {
             title: title, subtitle: covered + " v dolarech a jestli je kurz lepší než v den, kdy přišly")
     }
 
+    /// What the pill says of a rate against the one when the money came.
+    static func pill(_ tone: UsdRateTone, words: UsdBaselineWords) -> String {
+        switch tone {
+        case .better: "Kurz je výš než " + words.than
+        case .worse: "Kurz je níž než " + words.than
+        case .same: "Kurz je stejný"
+        }
+    }
+
     /// An amount of cents: "9 000,00 USD".
     static func usd(_ minor: Int64) -> String {
         CzechFormat.money(Money(minor: minor, currency: .usd))
