@@ -17,9 +17,9 @@ nonisolated enum UsdTableColumns {
     ]
 
     /// The same for the table of the conversions: Datum, the dollars converted, the rate, the two values, the
-    /// difference and the invoices.
+    /// difference, the invoices and the link that removes the conversion.
     static let conversions: [(minimum: CGFloat, fraction: CGFloat?)] = [
-        (84, nil), (196, 1.3), (70, nil), (88, 0.9), (96, 0.9), (76, 0.7), (140, 1.6),
+        (84, nil), (196, 1.3), (70, nil), (88, 0.9), (96, 0.9), (76, 0.7), (140, 1.6), (60, nil),
     ]
 
     /// The extra space before the invoices of a conversion, which follow a figure aligned to the right.
@@ -100,9 +100,13 @@ struct UsdInvoiceTable: View {
 }
 
 /// The table of the conversions to crowns, the newest first, with what they were worth in all above it. With a year
-/// selected a row shows only what the conversion took from the payments of that year.
+/// selected a row shows only what the conversion took from the payments of that year. "Odebrat…" at the end of a row
+/// removes the whole conversion.
 struct UsdConversionTable: View {
     let data: UsdBalanceData
+
+    /// "Odebrat…" of a row was pressed.
+    let remove: (UsdBalanceData.ConversionRow) -> Void
 
     var body: some View {
         UsdTableCard(name: UsdBalanceText.conversionsName, columns: UsdTableColumns.conversions) {
@@ -123,11 +127,24 @@ struct UsdConversionTable: View {
                         .padding(.leading, isLast ? UsdTableColumns.fromInset : 0)
                         .frame(width: widths[index], alignment: index == 0 || isLast ? .leading : .trailing)
                 }
+                Color.clear
+                    .frame(width: widths[data.conversionColumns.count], height: 1)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, DataTableMetrics.margin)
             ForEach(data.conversions) { row in
-                cells(of: row, widths: widths)
-                    .accessibilityElement(children: .combine)
+                HStack(spacing: UsdTableColumns.gap) {
+                    // The texts are read together, and the button on its own.
+                    cells(of: row, widths: widths)
+                        .accessibilityElement(children: .combine)
+                    Button(UsdBalanceText.removeButton) {
+                        remove(row)
+                    }
+                    .calloutLink(.destructive, isLink: false)
+                    .accessibilityLabel(Text(verbatim: row.removeAccessibilityLabel))
+                    .frame(width: widths[widths.count - 1], alignment: .trailing)
+                }
+                .usdTableRow()
             }
         }
     }
@@ -149,7 +166,6 @@ struct UsdConversionTable: View {
                 .padding(.leading, UsdTableColumns.fromInset)
                 .frame(width: widths[6], alignment: .leading)
         }
-        .usdTableRow()
     }
 }
 

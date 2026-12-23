@@ -18,10 +18,16 @@ private nonisolated enum UsdBalanceScreenMetrics {
 /// line in place of the page.
 ///
 /// The model is the app's (`AppModel.usdBalanceModel`), so that the chosen year stays while other screens are shown.
+/// The button of the result card opens the sheet that records a conversion (`UsdConversionSheet`), and "Odebrat…" of a
+/// conversion asks the window for the dialog that removes it.
+///
 /// The screen has it load when it appears, when the model is replaced and whenever the screens load again
 /// (`AppModel.reloadKey`). A click on the row of an invoice shows it in Faktury, in the year it was issued.
 struct UsdBalanceScreen: View {
     let app: AppModel
+
+    /// The sheet that records a conversion, while it is open. It goes with the screen.
+    @State private var converting: UsdConversionSheetModel?
 
     var body: some View {
         let model = app.usdBalanceModel
@@ -34,6 +40,29 @@ struct UsdBalanceScreen: View {
         .task(id: LoadKey(model: ObjectIdentifier(model), data: app.reloadKey)) {
             await model.load()
         }
+        // The sheet and the dialog are of the data of one model.
+        .onChange(of: ObjectIdentifier(model)) {
+            converting = nil
+        }
+        .onDisappear {
+            app.usdConversionRemoval = nil
+        }
+        .sheet(item: $converting) { sheet in
+            UsdConversionSheet(
+                model: sheet, timeZone: app.dependencies.timeZone(), today: app.today,
+                cancel: { converting = nil },
+                saved: { converting = nil }
+            )
+            .sheetChrome()
+        }
+    }
+
+    /// Asks the window for the dialog that removes the conversion of `row`.
+    private func askToRemove(_ row: UsdBalanceData.ConversionRow) {
+        let model = app.usdBalanceModel
+        guard let summary = model.removalSummary(of: row.id) else { return }
+        app.usdConversionRemoval = UsdConversionRemovalRequest(
+            summary: summary, remove: { await model.remove(summary.conversionID) })
     }
 
     /// The page of the data `model` shows, or the line that says it could not be loaded.
@@ -44,7 +73,9 @@ struct UsdBalanceScreen: View {
             case .empty(let title, let text):
                 emptyCard(title: title, text: text)
             case .content:
-                UsdBalanceResultCard(data: data)
+                UsdBalanceResultCard(data: data) {
+                    converting = app.usdBalanceModel.conversionSheet()
+                }
                 if let chart = data.chart {
                     @Bindable var model = model
                     UsdTrendChart(data: chart, mode: $model.chartMode)
@@ -57,7 +88,7 @@ struct UsdBalanceScreen: View {
                     }
                 }
                 if !data.conversions.isEmpty {
-                    UsdConversionTable(data: data)
+                    UsdConversionTable(data: data, remove: askToRemove)
                 }
                 Note(.info, text: data.note)
             }

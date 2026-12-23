@@ -18,6 +18,9 @@ nonisolated struct UsdBaselineWords: Sendable, Hashable {
     /// The line of the calculation that takes that value away.
     var valueLabel: String
 
+    /// What stands before that value in the sentence that works out a conversion: "při přijetí 247 000 Kč".
+    var calculation: String
+
     /// The short name of the average of the rates, for the box of a day in the chart.
     var average: String
 
@@ -27,18 +30,19 @@ nonisolated struct UsdBaselineWords: Sendable, Hashable {
     /// Every payment is converted at the ČNB rate of its day.
     static let daily = UsdBaselineWords(
         to: "dni přijetí", than: "při přijetí", rateColumn: "Kurz při přijetí", crownColumn: "V Kč při přijetí",
-        valueLabel: "Hodnota při přijetí", average: "Průměr při přijetí", averageLong: "Průměrný kurz při přijetí")
+        valueLabel: "Hodnota při přijetí", calculation: "při přijetí", average: "Průměr při přijetí",
+        averageLong: "Průměrný kurz při přijetí")
 
     /// Every payment is converted at a uniform rate.
     static let uniform = UsdBaselineWords(
         to: "jednotnému kurzu", than: "jednotný", rateColumn: "Jednotný kurz", crownColumn: "V Kč jednotným",
-        valueLabel: "Hodnota jednotným kurzem", average: "Jednotný kurz",
+        valueLabel: "Hodnota jednotným kurzem", calculation: "jednotným kurzem", average: "Jednotný kurz",
         averageLong: "Jednotný kurz, kterým se počítá příjem")
 
     /// Some payments are converted at the rate of their day and others at a uniform rate.
     static let mixed = UsdBaselineWords(
         to: "kurzu příjmu", than: "kurz příjmu", rateColumn: "Kurz příjmu", crownColumn: "V Kč jako příjem",
-        valueLabel: "Hodnota jako příjem", average: "Průměr příjmu",
+        valueLabel: "Hodnota jako příjem", calculation: "jako příjem", average: "Průměr příjmu",
         averageLong: "Průměrný kurz, kterým se počítá příjem")
 
     /// The words for the payments of `holdings`, by how each was converted. Without any they are those of the daily

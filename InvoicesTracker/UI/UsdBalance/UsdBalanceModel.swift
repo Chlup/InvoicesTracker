@@ -47,6 +47,9 @@ final class UsdBalanceModel {
     /// How many loads have started. Only the latest one may show its result.
     @ObservationIgnored private var loadsStarted = 0
 
+    /// Whether a conversion is being removed.
+    @ObservationIgnored private var isRemoving = false
+
     private let app: AppModel
 
     init(app: AppModel) {
@@ -73,6 +76,40 @@ final class UsdBalanceModel {
     /// rate menu the toolbar has while no year is listed. Nil for another year, and before the first load.
     func fxState(year: Int) -> YearFXState? {
         loadedStates.first { $0.year == year }
+    }
+
+    // MARK: Conversions
+
+    /// The sheet that records a conversion, on the ledger and the rates that are loaded, all years of them.
+    func conversionSheet() -> UsdConversionSheetModel {
+        UsdConversionSheetModel(app: app, ledger: ledger, rates: rates, fxStates: loadedStates)
+    }
+
+    /// What the dialog that removes the conversion `id` says, or nil when nothing loaded has it.
+    func removalSummary(of id: Int64) -> UsdRemovalSummary? {
+        UsdRemovalBuilder.summary(of: id, ledger: ledger, rates: rates)
+    }
+
+    /// Removes the conversion `id`, tells the app of the write and says so in the banner. Returns whether it was
+    /// removed. A model of data that were replaced or locked removes nothing, and neither does a second call while one
+    /// runs. A failure is logged.
+    func remove(_ id: Int64) async -> Bool {
+        guard !isRemoving, app.usdBalanceModel === self, let database = app.database,
+            let summary = removalSummary(of: id)
+        else {
+            return false
+        }
+        isRemoving = true
+        defer { isRemoving = false }
+        do {
+            guard try await database.removeUsdConversion(id: id) else { return false }
+        } catch {
+            AppModel.log("Removing a conversion of dollars", failedWith: error)
+            return false
+        }
+        await app.didWrite()
+        app.showBanner(summary.banner)
+        return true
     }
 
     // MARK: Loading

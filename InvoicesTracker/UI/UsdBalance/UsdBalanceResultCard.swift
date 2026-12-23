@@ -31,15 +31,24 @@ extension UsdRateTone {
 /// the money came, with the pill that says which way the rate has moved. Where a rate it needs is missing, a line says
 /// so in its place, and with no dollars held there is neither.
 ///
+/// While there are dollars to convert, in any year, the button that records a conversion stands under the sentence.
+///
 /// VoiceOver reads the card as a group and the comparison as a group under its heading in it.
 struct UsdBalanceResultCard: View {
     let data: UsdBalanceData
+
+    /// "Zapsat směnu na Kč…" was pressed.
+    let convert: () -> Void
 
     var body: some View {
         ResultCard(label: UsdBalanceText.resultName) {
             KeyFigureView(
                 KeyFigureData(eyebrow: data.figureLabel, figure: data.figure, sentence: data.sentence),
                 sentenceMaximumWidth: UsdResultMetrics.sentenceWidth)
+            if data.canConvert {
+                Button(UsdBalanceText.convertButton, action: convert)
+                    .buttonStyle(CapsuleButtonStyle(.primary))
+            }
         } trailing: {
             if let comparison = data.comparison {
                 comparisonView(comparison)

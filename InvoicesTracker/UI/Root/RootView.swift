@@ -129,6 +129,12 @@ private struct AppWindow: View {
                 cancel: { model.invoiceDeletion = nil },
                 deleted: { model.invoiceDeletion = nil })
         }
+        .windowDialog(item: Bindable(model).usdConversionRemoval, title: { $0.summary.title }) { request in
+            UsdConversionRemovalDialog(
+                summary: request.summary, remove: request.remove,
+                cancel: { model.usdConversionRemoval = nil },
+                removed: { model.usdConversionRemoval = nil })
+        }
         .discardQuestion(of: model)
         .sheet(isPresented: chooserShown) {
             NewInvoiceChooser(app: model)

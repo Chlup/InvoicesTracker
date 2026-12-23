@@ -170,6 +170,10 @@ final class AppModel {
     /// nil. Faktury asks for it, and it goes when Faktury does.
     var invoiceDeletion: InvoiceDeletionRequest?
 
+    /// The conversion of dollars whose removal the window asks to confirm, in a dialog inside it over Zůstatek v USD,
+    /// or nil. The screen asks for it, and it goes when the screen does and when the data are replaced or locked.
+    var usdConversionRemoval: UsdConversionRemovalRequest?
+
     /// Grows with every write of the data, so that the screens load again.
     private(set) var dataVersion = 0
 
@@ -703,6 +707,7 @@ final class AppModel {
         importModel = ImportModel(app: self)
         simulatorModel = SimulatorModel(app: self)
         usdBalanceModel = UsdBalanceModel(app: self)
+        usdConversionRemoval = nil
         retireBudgetModel()
         uniformRateOffer = nil
         uniformRateOfferAfterUnlock = nil
@@ -763,6 +768,7 @@ final class AppModel {
         // a change of the budget that waited to be saved.
         simulatorModel = SimulatorModel(app: self)
         usdBalanceModel = UsdBalanceModel(app: self)
+        usdConversionRemoval = nil
         retireBudgetModel()
         phase = .locked
     }
