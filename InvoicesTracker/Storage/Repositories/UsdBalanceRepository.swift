@@ -75,6 +75,8 @@ nonisolated enum UsdBalanceCheck {
     static func settle(_ trace: UsdTrace, in connection: SQLiteConnection) throws {
         let id = SQLValue.integer(trace.invoiceID)
         let row = try connection.query(UsdBalanceQueries.invoiceToSettle, [id]).first
+        // The parts of `now` are still those read before the save, which the steps below change. Only what it says of
+        // the invoice and its payment, whether dollars can be held, the day and the total, is to be used.
         let now = try row.map { try UsdTrace(invoiceID: trace.invoiceID, row: $0, parts: trace.parts) }
         if let now, now.canHold, let paidOn = now.paidOn {
             let converted = try shrink(trace, to: now.receivedMinor, paidOn: paidOn, in: connection)

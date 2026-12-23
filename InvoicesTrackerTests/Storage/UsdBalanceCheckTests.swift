@@ -162,6 +162,31 @@ struct UsdBalanceCheckTests {
         #expect(try await Example.counts(in: database) == [1, 1, 1])
     }
 
+    @Test func aMarkedInvoiceWithNothingConvertedLeavesTheBalanceWithItsPayment() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let (a, b) = try await Example.storeExample(in: database)
+
+        try await save(a, in: database) { $0.payment = nil }
+
+        #expect(try await ledger(database).holdings.map(\.invoiceID) == [b])
+        #expect(try await Example.counts(in: database) == [1, 0, 0])
+    }
+
+    @Test func aMarkedInvoiceWithNothingConvertedLeavesTheBalanceForCrownsFromTheBank() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let (a, b) = try await Example.storeExample(in: database)
+
+        try await save(a, in: database) {
+            $0.payment?.conversion = .bankCZK
+            $0.payment?.bankCZKTotalHalere = 20_500_000
+        }
+
+        #expect(try await ledger(database).holdings.map(\.invoiceID) == [b])
+        #expect(try await Example.counts(in: database) == [1, 0, 0])
+    }
+
     // MARK: The day of the payment
 
     @Test func aPaymentMovedAfterAConversionGivesItsDollarsBack() async throws {

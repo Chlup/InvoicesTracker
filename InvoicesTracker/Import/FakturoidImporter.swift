@@ -400,6 +400,9 @@ extension Database {
     /// The planning is in the transaction too, so what the plan was made from is what it is applied to: an invoice
     /// cannot change between the two, and whatever changed since the preview is planned as it is now.
     ///
+    /// The summary also names the invoices whose dollars or recorded conversions the saving changed
+    /// (`ImportSummary.usdItems`), from their traces read before the plan is applied and after it.
+    ///
     /// - Parameter progress: Called after each invoice is saved, in the transaction (see `apply(_:in:progress:)`).
     func applyFakturoidImport(
         _ job: FakturoidImportJob, progress: @Sendable (_ done: Int, _ total: Int) -> Void
@@ -414,13 +417,39 @@ extension Database {
                 payments: job.payments,
                 invoiceRates: job.invoiceRates
             )
+            let traces = try usdTraces(of: plan.updates + plan.flaggedCancelled, in: connection)
             try apply(plan, in: connection, progress: progress)
-            let summary = ImportSummary(plan: plan, files: job.files, exportSupplier: job.exportSupplier)
+            var summary = ImportSummary(plan: plan, files: job.files, exportSupplier: job.exportSupplier)
+            summary.usdItems = try usdImportLines(of: plan, since: traces, in: connection)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             try Database.insertImportLog(try encoder.encode(summary), at: job.at, in: connection)
             return FakturoidImportResult(summary: summary, paymentYears: Self.paymentYears(of: plan, over: existing))
         }
+    }
+
+    /// The traces of those of the stored `invoices` that have a mark or parts of conversions, by their ids
+    /// (`UsdBalanceCheck.before`). Any other invoice costs one read by key.
+    private func usdTraces(of invoices: [Invoice], in connection: SQLiteConnection) throws -> [Int64: UsdTrace] {
+        var traces: [Int64: UsdTrace] = [:]
+        for invoice in invoices {
+            traces[invoice.id] = try UsdBalanceCheck.before(invoiceID: invoice.id, in: connection)
+        }
+        return traces
+    }
+
+    /// The lines on the invoices of `traces`, which were read before `plan` was applied, in the order of the
+    /// overwritten invoices of the plan (`ImportPlan.overwrittenNumbers`). An invoice the import adds has no trace.
+    private func usdImportLines(
+        of plan: ImportPlan, since traces: [Int64: UsdTrace], in connection: SQLiteConnection
+    ) throws -> [String] {
+        var lines: [String: String] = [:]
+        for invoice in plan.updates + plan.flaggedCancelled {
+            guard let before = traces[invoice.id] else { continue }
+            let after = try UsdBalanceCheck.before(invoiceID: invoice.id, in: connection)
+            lines[invoice.numberDigits] = UsdImportLines.line(before: before, after: after, invoiceAfter: invoice)
+        }
+        return plan.overwrittenNumbers.compactMap { lines[InvoiceNumbering.digits(of: $0)] }
     }
 
     /// The years of the days of the payments that `plan` adds, changes or takes away from `existing`, the invoices it
