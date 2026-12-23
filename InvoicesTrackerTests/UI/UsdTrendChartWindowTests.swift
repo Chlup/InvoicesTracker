@@ -20,6 +20,9 @@ struct UsdTrendChartWindowTests {
         var evaluations = 0
         var selected: Int?
         var box: CGRect?
+
+        /// What takes the keys while the days have the focus.
+        var days: NSResponder?
     }
 
     /// The chart alone, holding its mode as the screen's model does.
@@ -60,6 +63,9 @@ struct UsdTrendChartWindowTests {
     }
 
     /// Shows the chart alone and gives `body` the window, what the chart tells and the frame of the days in the window.
+    /// Alone in its window, the days are the one view that takes the keys and get the focus on their own, which selects
+    /// the last one. `body` starts as the screen does, with neither: it can bring the focus back to the days with
+    /// `told.days`.
     private static func withChart(
         _ body: (NSWindow, Told, UsdTrendChartData, CGRect) async throws -> Void
     ) async throws {
@@ -68,7 +74,13 @@ struct UsdTrendChartWindowTests {
         try await withHostedView(Hosted(data: data, told: told), ignoringTheRealPointer: true) { window in
             try await withAccessibilityElements {
                 try await waitUntil { accessibilityElement(labelled: UsdBalanceText.chartDayName, in: window) != nil }
+                let last = data.days.count - 1
+                try await Self.until(window) { told.selected == last }
+                told.days = window.firstResponder
+                #expect(window.makeFirstResponder(nil))
+                try await Self.until(window) { told.selected == nil }
                 try await layOut(window)
+                told.box = nil
                 let days = try #require(accessibilityElement(labelled: UsdBalanceText.chartDayName, in: window))
                 let frame = window.convertFromScreen(try #require(days.accessibilityFrame?()))
                 try await body(window, told, data, frame)
@@ -83,14 +95,14 @@ struct UsdTrendChartWindowTests {
             #expect(evaluations > 0)
 
             let first = CGPoint(x: days.minX + 1, y: days.midY)
-            try await point(at: first, in: window) { told.selected == 0 && told.box != nil }
+            try await Self.point(at: first, in: window) { told.selected == 0 && told.box != nil }
             try await layOut(window)
-            let atStart = try #require(told.box)
+            let atStart = try #require(told.box, "selected \(String(describing: told.selected))")
             #expect(atStart.width == 280)
             #expect(atStart.minX >= 0 && atStart.maxX <= Self.cardWidth, "\(atStart)")
 
             let today = CGPoint(x: days.maxX - 1, y: days.midY)
-            try await point(at: today, in: window) { told.selected == last && told.box != atStart }
+            try await Self.point(at: today, in: window) { told.selected == last && told.box != atStart }
             try await layOut(window)
             let atEnd = try #require(told.box)
             #expect(atEnd.minX >= 0 && atEnd.maxX <= Self.cardWidth, "\(atEnd)")
@@ -102,52 +114,107 @@ struct UsdTrendChartWindowTests {
                 try await Task.sleep(for: .milliseconds(5))
             }
             let middle = CGPoint(x: days.midX, y: days.midY)
-            try await point(at: middle, in: window) {
+            try await Self.point(at: middle, in: window) {
                 told.selected == last / 2 || told.selected == last / 2 + 1
             }
 
-            try await point(at: TestWindow.restingPointer, in: window) { told.selected == nil }
+            try await Self.point(at: TestWindow.restingPointer, in: window) { told.selected == nil }
             try await layOut(window)
             #expect(told.evaluations == evaluations)
 
             // Another mode is another plot, which the count shows.
             let rate = try #require(accessibilityButton(labelled: UsdBalanceText.chartRateTitle, in: window))
             #expect(rate.accessibilityPerformPress?() == true)
-            try await until(window) { told.evaluations > evaluations }
+            try await Self.until(window) { told.evaluations > evaluations }
         }
     }
 
-    @Test func theArrowKeysStartAtTheLastDayAndMoveByOneUntilTheDayIsDropped() async throws {
+    @Test func gainingTheFocusSelectsTheLastDayAndTheArrowKeysMoveUntilTheDayIsDropped() async throws {
         try await Self.withChart { window, told, data, days in
             let last = data.days.count - 1
             window.makeKeyAndOrderFront(nil)
-            // Alone in its window, the days are the one view that takes the keys, and have the focus.
-            #expect(window.firstResponder !== window)
+            // Where the box of one of the last days stands, left of its day.
+            let height = try #require(window.contentView).bounds.height
+            let without = try Self.pointsLeftOfTheLastDay(of: window, days: days, height: height)
 
-            try key(.left, in: window)
-            try await until(window) { told.selected == last }
+            // As Tab brings the focus to the days.
+            #expect(window.makeFirstResponder(told.days))
+            try await Self.until(window) { told.selected == last }
+            try await layOut(window)
+            #expect(try Self.pointsLeftOfTheLastDay(of: window, days: days, height: height) != without)
+
             try key(.right, in: window)
             try await layOut(window)
             #expect(told.selected == last)
             try key(.left, in: window)
-            try await until(window) { told.selected == last - 1 }
+            try await Self.until(window) { told.selected == last - 1 }
             try key(.left, in: window)
-            try await until(window) { told.selected == last - 2 }
+            try await Self.until(window) { told.selected == last - 2 }
             try key(.right, in: window)
-            try await until(window) { told.selected == last - 1 }
+            try await Self.until(window) { told.selected == last - 1 }
 
             // The pointer wins when it moves.
-            try await point(at: CGPoint(x: days.minX + 1, y: days.midY), in: window) { told.selected == 0 }
+            try await Self.point(at: CGPoint(x: days.minX + 1, y: days.midY), in: window) { told.selected == 0 }
             try key(.right, in: window)
-            try await until(window) { told.selected == 1 }
+            try await Self.until(window) { told.selected == 1 }
 
             try key(.escape, in: window)
-            try await until(window) { told.selected == nil }
+            try await Self.until(window) { told.selected == nil }
+            try await layOut(window)
+            #expect(try Self.pointsLeftOfTheLastDay(of: window, days: days, height: height) == without)
+            // With no day selected the arrows start at the last one.
             try key(.right, in: window)
-            try await until(window) { told.selected == last }
+            try await Self.until(window) { told.selected == last }
 
             #expect(window.makeFirstResponder(nil))
-            try await until(window) { told.selected == nil }
+            try await Self.until(window) { told.selected == nil }
+
+            // A day chosen before the focus comes stays chosen.
+            try await Self.point(at: CGPoint(x: days.minX + 1, y: days.midY), in: window) { told.selected == 0 }
+            #expect(window.makeFirstResponder(told.days))
+            try await layOut(window)
+            #expect(told.selected == 0)
+        }
+    }
+
+    @Test func theDotOfTheSelectedDayStandsOffItsLineInARingOfTheCard() async throws {
+        try await Self.withChart { window, told, data, days in
+            // The difference is flat around the middle day, so the line runs level through the dot.
+            let index = (data.days.count - 1) / 2
+            let day = try #require(data.days[index].differencePoint)
+            let height = try #require(window.contentView).bounds.height
+            let centre = CGPoint(
+                x: days.minX + days.width * day.x, y: height - days.maxY + 12 + 184 * day.y)
+            // Beside the dot: a point of the ring, and a point of the line past it.
+            let ring = CGPoint(x: centre.x + 6, y: centre.y)
+            let line = CGPoint(x: centre.x + 10, y: centre.y)
+            let card = CGPoint(x: centre.x + 10, y: centre.y - 40)
+            try await layOut(window)
+            let before = try WindowPicture(of: window)
+            #expect(before.bytes(at: ring) == before.bytes(at: line))
+            #expect(!Self.isNear(before.bytes(at: ring), before.bytes(at: card)))
+
+            try await Self.point(at: CGPoint(x: days.minX + days.width * day.x, y: days.midY), in: window) {
+                told.selected == index
+            }
+            try await layOut(window)
+
+            let after = try WindowPicture(of: window)
+            #expect(Self.isNear(after.bytes(at: ring), after.bytes(at: card)), "\(after.bytes(at: ring))")
+            #expect(Self.isNear(after.bytes(at: centre), before.bytes(at: line)), "\(after.bytes(at: centre))")
+        }
+    }
+
+    @Test func aDragThatEndsOutsideTheDaysDropsTheDay() {
+        let size = CGSize(width: 500, height: 200)
+
+        for inside in [CGPoint(x: 0, y: 0), CGPoint(x: 250, y: 100), CGPoint(x: 500, y: 200)] {
+            #expect(UsdTrendChart.keepsDay(afterDragEndingAt: inside, in: size), "\(inside)")
+        }
+        for outside in [
+            CGPoint(x: -1, y: 100), CGPoint(x: 501, y: 100), CGPoint(x: 250, y: -1), CGPoint(x: 250, y: 201),
+        ] {
+            #expect(!UsdTrendChart.keepsDay(afterDragEndingAt: outside, in: size), "\(outside)")
         }
     }
 
@@ -190,14 +257,14 @@ struct UsdTrendChartWindowTests {
         let told = Told()
         try await withHostedView(Hosted(data: data, told: told), ignoringTheRealPointer: true) { window in
             try await withAccessibilityElements {
-                try await until(window) {
+                try await Self.until(window) {
                     accessibilityElement(labelled: UsdBalanceText.chartDayName, in: window) != nil
                 }
                 let days = try #require(accessibilityElement(labelled: UsdBalanceText.chartDayName, in: window))
                 let frame = window.convertFromScreen(try #require(days.accessibilityFrame?()))
                 #expect(days.accessibilityValueDescription?() == data.spokenValue(at: 0, mode: .difference))
 
-                try await point(at: CGPoint(x: frame.midX, y: frame.midY), in: window) {
+                try await Self.point(at: CGPoint(x: frame.midX, y: frame.midY), in: window) {
                     told.selected == 0 && told.box != nil
                 }
                 let box = try #require(told.box)
@@ -241,14 +308,30 @@ struct UsdTrendChartWindowTests {
 
     // MARK: Helpers
 
+    /// Whether two colours are the same to the eye: the edges of shapes are blended a little.
+    private static func isNear(_ a: [Int], _ b: [Int]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) <= 8 }
+    }
+
+    /// The colours of `window`, whose content is `height` high, at points of the upper part of the plot left of today:
+    /// where the box of one of the last days covers the lines and the labels, and where nothing of a selection reaches
+    /// but the box.
+    private static func pointsLeftOfTheLastDay(of window: NSWindow, days: CGRect, height: CGFloat) throws -> [[Int]] {
+        let picture = try WindowPicture(of: window)
+        let top = height - days.maxY
+        return stride(from: days.maxX - 270, to: days.maxX - 40, by: 3).flatMap { x in
+            stride(from: top + 8, to: top + 110, by: 3).map { y in picture.bytes(at: CGPoint(x: x, y: y)) }
+        }
+    }
+
     /// Moves the pointer of `window` to `point` until `condition` holds. SwiftUI takes a hand-made event of the
     /// pointer late now and then, and the next one then makes up for it, as the events of a moving pointer do.
-    private func point(
+    private static func point(
         at point: CGPoint, in window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation,
         until condition: @MainActor () -> Bool
     ) async throws {
         var looks = 0
-        try await until(window, sourceLocation: sourceLocation) {
+        try await Self.until(window, sourceLocation: sourceLocation) {
             if condition() {
                 return true
             }
@@ -263,7 +346,7 @@ struct UsdTrendChartWindowTests {
 
     /// Waits for `condition`, drawing `window` before each look: a window of a test run may be hidden under others,
     /// where SwiftUI puts off what follows a change until the window is drawn.
-    private func until(
+    private static func until(
         _ window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool
     ) async throws {
         try await waitUntil(sourceLocation: sourceLocation) {
@@ -273,7 +356,6 @@ struct UsdTrendChartWindowTests {
             return condition()
         }
     }
-
 
     private enum Key {
         case left, right, escape

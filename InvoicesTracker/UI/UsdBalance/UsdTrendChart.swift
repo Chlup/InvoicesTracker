@@ -16,6 +16,9 @@ private nonisolated enum UsdTrendMetrics {
     static let axisLabelHeight: CGFloat = 16
     static let monthsHeight: CGFloat = 18
 
+    /// The diameter of the dot of the selected day, inside its ring of 2 points.
+    static let dotDiameter: CGFloat = 10
+
     /// The width of the box of a day, the space between it and its day, and its place under the top of the plot.
     static let boxWidth: CGFloat = 280
     static let boxGap: CGFloat = 14
@@ -55,6 +58,11 @@ struct UsdTrendChart: View {
     let data: UsdTrendChartData
     @Binding var mode: UsdTrendMode
     var probe = UsdTrendChartProbe()
+
+    /// Whether a drag that ends at `point` of the days, which are `size` large, keeps its day: it ends on them.
+    nonisolated static func keepsDay(afterDragEndingAt point: CGPoint, in size: CGSize) -> Bool {
+        (0...size.width).contains(point.x) && (0...size.height).contains(point.y)
+    }
 
     var body: some View {
         let series = data.series(mode)
@@ -262,7 +270,8 @@ private struct UsdTrendPlot: View, Equatable {
 }
 
 /// What lies over the plot: the days, which the pointer, a click and the arrow keys select, and the line, the dot and
-/// the box of the selected one. Escape, the pointer leaving, the focus leaving and other data drop the day.
+/// the box of the selected one. The focus coming with no day selected selects the last one. Escape, the pointer
+/// leaving, a drag ending outside the days, the focus leaving and other data drop the day.
 private struct UsdTrendSelectionLayer: View {
     let data: UsdTrendChartData
     let mode: UsdTrendMode
@@ -316,6 +325,13 @@ private struct UsdTrendSelectionLayer: View {
                         hasFocus = true
                         selected = day(atX: value.location.x, width: width)
                     }
+                    .onEnded { value in
+                        // No end of a hover follows a drag that leaves the days.
+                        let size = CGSize(width: width, height: UsdTrendMetrics.plotHeight)
+                        if !UsdTrendChart.keepsDay(afterDragEndingAt: value.location, in: size) {
+                            selected = nil
+                        }
+                    }
             )
             .focusable(interactions: .edit)
             .focused($hasFocus)
@@ -336,6 +352,9 @@ private struct UsdTrendSelectionLayer: View {
             .onChange(of: hasFocus) {
                 if !hasFocus {
                     selected = nil
+                } else if selected == nil {
+                    // A click that brings the focus has chosen its day already, which stays.
+                    selected = last
                 }
             }
             .accessibilityRepresentation {
@@ -378,8 +397,14 @@ private struct UsdTrendSelectionLayer: View {
                 .frame(width: 1, height: UsdTrendMetrics.plotHeight - 12)
                 .offset(x: place - 0.5, y: 8)
             if let point = data.point(at: index, mode: mode) {
-                UsdTrendMark(isConversion: false, diameter: 6)
-                    .overlay(Circle().fill(Palette.accent).padding(-2))
+                Circle()
+                    .fill(Palette.accent)
+                    .frame(width: UsdTrendMetrics.dotDiameter, height: UsdTrendMetrics.dotDiameter)
+                    .background {
+                        Circle()
+                            .fill(Palette.bgCard)
+                            .padding(-2)
+                    }
                     .position(x: place, y: UsdTrendMetrics.scaleTop + point.y * UsdTrendMetrics.scaleHeight)
             }
             UsdTrendBox(bubble: data.bubble(at: index))

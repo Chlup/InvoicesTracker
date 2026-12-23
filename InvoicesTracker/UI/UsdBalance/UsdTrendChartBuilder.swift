@@ -10,6 +10,10 @@ nonisolated enum UsdTrendChartBuilder {
     /// The least span of the scale of the rate, in thousandths of a crown: 0,200 Kč.
     private static let minimumRateSpan: Double = 200
 
+    /// Under this step of the scale of the difference, in haléře, its labels are whole crowns: 1 000 Kč. Thousands with
+    /// one decimal would round such a step away.
+    private static let thousandsStep: Double = 100_000
+
     /// From this step of the scale of the rate, in thousandths of a crown, its labels need two decimals only.
     private static let twoDecimalStep: Double = 100
 
@@ -29,6 +33,13 @@ nonisolated enum UsdTrendChartBuilder {
         let isAverageApproximate: Bool
         let differenceKc: Int64?
         let events: [UsdTrendEvent]
+    }
+
+    /// What an invoice that holds dollars adds to the figures of a day.
+    private struct HeldInvoice {
+        /// The rate its dollars came at, nil when it is not known.
+        let rate: Decimal?
+        let isApproximate: Bool
     }
 
     /// A scale of equal round steps from `low` to `high`.
@@ -122,7 +133,8 @@ nonisolated enum UsdTrendChartBuilder {
                 below: areas(differenceRuns, isAbove: false),
                 axis: differenceScale.values.map {
                     UsdTrendAxisValue(
-                        y: differenceScale.y($0), label: differenceLabel($0), isZero: abs($0) < 0.5)
+                        y: differenceScale.y($0), label: differenceLabel($0, step: differenceScale.step),
+                        isZero: abs($0) < 0.5)
                 },
                 markers: markers(values) { value in
                     // Without dollars there is no difference, so the mark of a conversion stands on the line of zero.
@@ -162,36 +174,50 @@ nonisolated enum UsdTrendChartBuilder {
         of trend: [UsdTrendDay], holdings: [UsdHolding], rates: UsdRates, fxStates: [YearFXState],
         words: UsdBaselineWords
     ) -> [Day] {
-        let priced = holdings.map { holding in
-            (holding: holding, baseline: UsdValuation.baseline(of: holding, rates: rates))
-        }
-        let approximate = priced.filter { holding, baseline in
-            baseline.map {
+        // What changes on a day: the invoices that start or stop holding dollars then.
+        var changes: [CivilDate: [(invoice: HeldInvoice, count: Int)]] = [:]
+        for holding in holdings {
+            guard let held = UsdTrend.heldDays(of: holding) else { continue }
+            let baseline = UsdValuation.baseline(of: holding, rates: rates)
+            let isApproximate = baseline.map {
                 UsdBalanceText.isApproximate($0, paidIn: holding.paidOn.year, fxStates: fxStates)
-            } ?? false
-        }.map(\.holding)
+            }
+            let invoice = HeldInvoice(rate: baseline?.rate.perUnit, isApproximate: isApproximate ?? false)
+            changes[held.first, default: []].append((invoice, 1))
+            if let end = held.end {
+                changes[end, default: []].append((invoice, -1))
+            }
+        }
         let events = events(of: holdings)
 
+        // The invoices held on the day the walk is at: how many are approximate, and how many came at each rate.
+        var approximate = 0
+        var heldAt: [Decimal?: Int] = [:]
+        let apply = { (day: CivilDate) in
+            for (invoice, count) in changes[day] ?? [] {
+                approximate += invoice.isApproximate ? count : 0
+                let held = heldAt[invoice.rate, default: 0] + count
+                heldAt[invoice.rate] = held == 0 ? nil : held
+            }
+        }
+        // The chart can start after the first payments, when rates are missing before it.
+        if let first = trend.first?.day {
+            changes.keys.filter { $0 < first }.sorted().forEach(apply)
+        }
+
         return trend.map { day in
+            apply(day.day)
             let average = day.baseHalere.map { Decimal($0) / Decimal(day.heldMinor) }
             // One uniform rate is written as such, with two decimals. An average over several is not a uniform rate.
-            let isUniform =
-                words == .uniform
-                && Set(priced.filter { holds($0.holding, on: day.day) }.map { $0.baseline?.rate.perUnit }).count == 1
+            let isUniform = words == .uniform && heldAt.count == 1
             // The difference of the two values in whole crowns, as the card of the screen works it out.
             let difference = day.differenceHalere.flatMap { difference in
                 day.baseHalere.map { UsdValuation.wholeKc($0 + difference) - UsdValuation.wholeKc($0) }
             }
             return Day(
                 trend: day, rate: day.rate.rate.perUnit, average: average, isAverageUniform: isUniform,
-                isAverageApproximate: approximate.contains { holds($0, on: day.day) },
-                differenceKc: difference, events: events[day.day] ?? [])
+                isAverageApproximate: approximate > 0, differenceKc: difference, events: events[day.day] ?? [])
         }
-    }
-
-    /// Whether dollars of `holding` are held on `day`.
-    private static func holds(_ holding: UsdHolding, on day: CivilDate) -> Bool {
-        day >= holding.paidOn && (holding.leftMinor > 0 || holding.parts.contains { $0.date > day })
     }
 
     /// What happened on each day: the payments that ever held dollars, oldest first, and after them what was converted
@@ -284,10 +310,12 @@ nonisolated enum UsdTrendChartBuilder {
         return [UsdTrendMonthLabel(x: 0, text: CzechFormat.date(first.day), kind: .first)] + named + [today]
     }
 
-    private static func differenceLabel(_ halere: Double) -> String {
+    /// A line of the scale of the difference with its sign: "+250" under a step of 1 000 Kč, "+2,5 tis." from it up.
+    private static func differenceLabel(_ halere: Double, step: Double) -> String {
         let kc = Int64((halere / 100).rounded())
         guard kc != 0 else { return "0" }
-        return (kc > 0 ? "+" : "\u{2212}") + IncomeChartLayout.label(forKc: abs(kc))
+        let magnitude = step < thousandsStep ? CzechFormat.grouped(abs(kc)) : IncomeChartLayout.label(forKc: abs(kc))
+        return (kc > 0 ? "+" : "\u{2212}") + magnitude
     }
 
     private static func rateLabel(_ thousandths: Double, step: Double) -> String {

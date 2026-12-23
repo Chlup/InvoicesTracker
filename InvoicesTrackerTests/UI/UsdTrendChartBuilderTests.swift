@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import InvoicesTracker
 
@@ -110,7 +110,7 @@ struct UsdTrendChartBuilderTests {
     @Test func aFlatLineStillHasAScaleOfTwoSteps() throws {
         let chart = try Self.chart([Self.holding(1, number: "A", paidOn: "2026-05-04", received: 100_000)])
 
-        #expect(chart.difference.axis.map(\.label) == ["0", Self.nbsp("+0,3_tis."), Self.nbsp("+0,5_tis.")])
+        #expect(chart.difference.axis.map(\.label) == ["0", "+250", "+500"])
         #expect(chart.difference.axis.map(\.y) == [1, 0.5, 0])
         #expect(chart.difference.axis.map(\.isZero) == [true, false, false])
         #expect(chart.rate.axis.map(\.label) == ["21,000", "21,050", "21,100"])
@@ -130,6 +130,32 @@ struct UsdTrendChartBuilderTests {
         for series in [chart.difference, chart.rate] {
             #expect(series.line.runs.joined().allSatisfy { (0...1).contains($0.y) })
             #expect(series.axis.map(\.y) == [1, 0.75, 0.5, 0.25, 0])
+        }
+    }
+
+    // 10 000 dollars that came at 21,000: each thousandth of a crown is 10 Kč.
+    @Test(arguments: [
+        ("20.960", "21.030", ["−500", "−250", "0", "+250", "+500"]),
+        ("20.920", "21.070", ["−1_000", "−500", "0", "+500", "+1_000"]),
+        ("20.800", "21.150", ["−2_tis.", "−1_tis.", "0", "+1_tis.", "+2_tis."]),
+    ])
+    func aScaleWithStepsUnderAThousandCrownsIsLabelledInWholeCrowns(
+        lowest: String, highest: String, labels: [String]
+    ) throws {
+        let chart = try Self.chart(
+            [Self.holding(1, number: "A", paidOn: "2026-05-04", received: 1_000_000)],
+            rates: Self.rates(overrides: ["2026-05-11": lowest, "2026-05-29": highest]))
+
+        #expect(chart.difference.axis.map(\.label) == labels.map(Self.nbsp))
+    }
+
+    @Test func theWidestLabelsInWholeCrownsFitBesideThePlot() {
+        // A step under 1 000 Kč keeps the scale, which holds zero, within 2 500 Kč of it.
+        let font = NSFont.monospacedDigitSystemFont(
+            ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .regular)
+
+        for label in ["+2_500", "−2_500"].map(Self.nbsp) {
+            #expect((label as NSString).size(withAttributes: [.font: font]).width <= 54, "\(label)")
         }
     }
 
@@ -260,6 +286,33 @@ struct UsdTrendChartBuilderTests {
         #expect(
             chart.bubble(at: 0).rows[1]
                 == UsdTrendBubble.Row(label: "Jednotný kurz", value: Self.nbsp("≈_22,00")))
+    }
+
+    @Test func theAverageFollowsTheInvoicesHeldOnEachDay() throws {
+        let computed = UniformRate(
+            year: 2026, currency: .usd, amount: 1, rate: decimal("22.00"), instruction: "", origin: .computed,
+            computedMonths: 4)
+        let fxStates = [
+            YearFXState(year: 2026, chosen: .uniform, rates: [computed], paidCurrencies: [.usd], today: Self.today)
+        ]
+        // A, at the uniform rate of 2025, is converted whole on 1 April. B, at the preliminary one of 2026, is held
+        // from 2 March. The rates start only after A was paid.
+        let chart = try Self.chart(
+            [
+                Self.holding(
+                    1, number: "A", paidOn: "2025-10-01", received: 100_000, rate: "23.00", conversion: .uniform,
+                    kept: false, parts: [(7, "2026-04-01", 100_000)]),
+                Self.holding(
+                    2, number: "B", paidOn: "2026-03-02", received: 100_000, rate: "22.00", conversion: .uniform),
+            ],
+            fxStates: fxStates)
+
+        let average = { (iso: String) in chart.bubble(at: try Self.index(iso, in: chart)).rows[1].value }
+        #expect(try average("2025-11-03") == "23,00")
+        #expect(try average("2026-03-01") == "23,00")
+        #expect(try average("2026-03-02") == Self.nbsp("≈_22,500"))
+        #expect(try average("2026-03-31") == Self.nbsp("≈_22,500"))
+        #expect(try average("2026-04-01") == Self.nbsp("≈_22,00"))
     }
 
     @Test func dollarsWithoutAKnownBaselineBreakTheDifferenceAndReadADash() throws {

@@ -37,6 +37,33 @@ struct UsdTrendTests {
         return Dictionary(uniqueKeysWithValues: days.map { ($0.day.iso, $0) })
     }
 
+    @Test func dollarsAreHeldFromThePaymentUntilTheLastOfThemIsGone() throws {
+        let span = { (holding: UsdHolding) in UsdTrend.heldDays(of: holding) }
+
+        // What is left stays held.
+        let kept = try #require(span(Self.holding(1, paidOn: "2026-03-02", received: 100_000)))
+        #expect(kept == UsdHeldDays(first: civilDate("2026-03-02"), end: nil))
+        #expect(!kept.contains(civilDate("2026-03-01")))
+        #expect(kept.contains(civilDate("2026-03-02")))
+
+        // Converted whole in two parts: gone on the day of the last one.
+        let converted = try #require(
+            span(
+                Self.holding(
+                    2, paidOn: "2026-03-02", received: 100_000, kept: false,
+                    parts: [("2026-05-11", 60_000), ("2026-04-01", 40_000)])))
+        #expect(converted == UsdHeldDays(first: civilDate("2026-03-02"), end: civilDate("2026-05-11")))
+        #expect(converted.contains(civilDate("2026-05-10")))
+        #expect(!converted.contains(civilDate("2026-05-11")))
+
+        // Converted on the day of the payment, or unchecked by hand: never held.
+        #expect(
+            span(
+                Self.holding(
+                    3, paidOn: "2026-03-02", received: 100_000, kept: false, parts: [("2026-03-02", 100_000)])) == nil)
+        #expect(span(Self.holding(4, paidOn: "2026-03-02", received: 100_000, kept: false)) == nil)
+    }
+
     @Test func theDayOfAPaymentCounts() throws {
         let days = UsdTrend.days(of: Self.example, rates: Self.rates, through: civilDate("2026-05-15"))
 

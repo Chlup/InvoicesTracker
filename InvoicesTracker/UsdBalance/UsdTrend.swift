@@ -14,6 +14,18 @@ nonisolated struct UsdTrendDay: Sendable, Hashable {
     var differenceHalere: Int64?
 }
 
+/// The days on which an invoice holds dollars: from `first` up to but not including `end`.
+nonisolated struct UsdHeldDays: Hashable, Sendable {
+    var first: CivilDate
+
+    /// The first day on which nothing is held again, or nil while some of the dollars are left.
+    var end: CivilDate?
+
+    func contains(_ day: CivilDate) -> Bool {
+        day >= first && end.map { day < $0 } ?? true
+    }
+}
+
 /// The daily series of the dollars held. An invoice holds, from the day of its payment, the dollars left of it today
 /// and everything converted after the day. So converted dollars no longer count on the day of their conversion, and
 /// dollars unchecked by hand never count, since nothing says when they left.
@@ -43,6 +55,14 @@ nonisolated enum UsdTrend {
     /// later. Zero means that it never held dollars.
     static func receivedAndHeld(_ holding: UsdHolding) -> Int64 {
         holding.leftMinor + laterParts(of: holding).reduce(0) { $0 + $1.amountMinor }
+    }
+
+    /// The days on which `holding` holds dollars, or nil when it never does.
+    static func heldDays(of holding: UsdHolding) -> UsdHeldDays? {
+        guard receivedAndHeld(holding) > 0 else { return nil }
+        // With nothing left, the last conversion takes the last dollar.
+        let end = holding.leftMinor > 0 ? nil : laterParts(of: holding).map(\.date).max()
+        return UsdHeldDays(first: holding.paidOn, end: end)
     }
 
     /// The conversions after the day of the payment. A part converted on that day is gone on that day, so it is never
