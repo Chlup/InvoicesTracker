@@ -17,15 +17,15 @@ struct UsdConversionSheetModelTests {
 
         /// The sheet as the screen opens it, once the screen has loaded.
         @MainActor
-        func sheet() async -> UsdConversionSheetModel {
+        func sheet() async throws -> UsdConversionSheetModel {
             await app.usdBalanceModel.load()
-            return app.usdBalanceModel.conversionSheet()
+            return try #require(app.usdBalanceModel.conversionSheet())
         }
 
         /// The sheet with the day of the worked example and `amount` typed.
         @MainActor
-        func sheet(typing amount: String) async -> UsdConversionSheetModel {
-            let sheet = await sheet()
+        func sheet(typing amount: String) async throws -> UsdConversionSheetModel {
+            let sheet = try await sheet()
             sheet.day = civilDate("2026-05-11")
             sheet.amountText = amount
             return sheet
@@ -80,7 +80,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func theSheetStartsAtTodayWithNothingTyped() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
 
             #expect(sheet.day == civilDate("2026-05-20"))
             #expect(sheet.amountText.isEmpty)
@@ -94,7 +94,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func theWorkedExampleShowsWhatIsTakenAndHowItStandsAgainstTheDaysOfReceipt() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: "12 000")
+            let sheet = try await example.sheet(typing: "12 000")
 
             #expect(sheet.rows.map(\.number) == ["20260301", "20260401"])
             #expect(sheet.rows.map(\.amount) == ["10\u{00A0}000,00\u{00A0}USD", "2\u{00A0}000,00\u{00A0}USD"])
@@ -123,7 +123,7 @@ struct UsdConversionSheetModelTests {
     ])
     func anAmountIsReadAsPeopleTypeIt(typed: String, minor: Int64) async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: typed)
+            let sheet = try await example.sheet(typing: typed)
 
             #expect(sheet.canSave)
             #expect(sheet.error == nil)
@@ -145,7 +145,7 @@ struct UsdConversionSheetModelTests {
     ])
     func aTextThatIsNoAmountToConvertKeepsTheButtonOff(typed: String, error: String) async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: typed)
+            let sheet = try await example.sheet(typing: typed)
 
             #expect(!sheet.canSave)
             #expect(sheet.error == error)
@@ -160,7 +160,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func everythingFillsInExactlyWhatIsHeld() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
             #expect(sheet.data.everything == "Všechno (15\u{00A0}000,00\u{00A0}USD)")
 
             sheet.useEverything()
@@ -174,7 +174,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func moreThanIsHeldAndADayWithoutDollarsSayWhy() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
 
             sheet.amountText = "15000,01"
 
@@ -199,7 +199,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func theDayIsNeverAfterToday() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
 
             sheet.day = civilDate("2026-05-21")
 
@@ -209,7 +209,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func todayWithoutARateTakesTheNewestOneAndSaysSo() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
 
             sheet.amountText = "1000"
 
@@ -230,14 +230,14 @@ struct UsdConversionSheetModelTests {
             invoice.payment?.rate = storedRate("USD", "22.000", declaredOn: "2026-04-01")
             try await example.database.saveInvoice(invoice)
 
-            let sheet = await example.sheet(typing: "12 000")
+            let sheet = try await example.sheet(typing: "12 000")
 
             #expect(sheet.data.difference?.label == "Směna 11.\u{00A0}5.\u{00A0}2026 proti kurzu příjmu")
             #expect(sheet.data.difference?.calculation.hasSuffix(", jako příjem 249\u{00A0}000\u{00A0}Kč") == true)
             #expect(sheet.data.difference?.tone == .better)
 
             try await example.uncheck(example.a)
-            let uniform = await example.sheet(typing: "1000")
+            let uniform = try await example.sheet(typing: "1000")
 
             #expect(uniform.data.difference?.label == "Směna 11.\u{00A0}5.\u{00A0}2026 proti jednotnému kurzu")
             #expect(
@@ -249,7 +249,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func withoutRatesTheComparisonWaitsAndTheConversionCanStillBeRecorded() async throws {
         try await Self.withExample(rates: false) { example in
-            let sheet = await example.sheet(typing: "1000")
+            let sheet = try await example.sheet(typing: "1000")
 
             #expect(sheet.data.difference == nil)
             #expect(sheet.data.unavailable == "Porovnání se ukáže, až se stáhnou kurzy ČNB.")
@@ -267,7 +267,7 @@ struct UsdConversionSheetModelTests {
             await example.app.usdBalanceModel.load()
             example.app.usdBalanceModel.selectedYear = 2026
 
-            let sheet = example.app.usdBalanceModel.conversionSheet()
+            let sheet = try #require(example.app.usdBalanceModel.conversionSheet())
             sheet.amountText = "11 000"
 
             #expect(sheet.data.everything == "Všechno (25\u{00A0}000,00\u{00A0}USD)")
@@ -287,7 +287,7 @@ struct UsdConversionSheetModelTests {
 
             // What the sheet shows for 12 000,00 USD while 2026 has the preliminary rate.
             @MainActor func calculation() async throws -> String {
-                let sheet = await example.sheet()
+                let sheet = try await example.sheet()
                 let data = UsdConversionSheetBuilder.build(
                     ledger: sheet.ledger, rates: sheet.rates, fxStates: [preliminary], day: civilDate("2026-05-11"),
                     today: example.app.today, text: "12 000")
@@ -312,7 +312,7 @@ struct UsdConversionSheetModelTests {
     @Test func savingStoresWhatWasShownTellsOfTheWriteOnceAndSaysWhatHappened() async throws {
         try await Self.withExample { example in
             example.app.screen = .usdBalance
-            let sheet = await example.sheet(typing: "12 000")
+            let sheet = try await example.sheet(typing: "12 000")
             let version = example.app.reloadKey.dataVersion
 
             #expect(await sheet.save())
@@ -329,7 +329,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func theBannerNamesEveryInvoiceThatIsInCrownsWhole() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet()
+            let sheet = try await example.sheet()
             sheet.useEverything()
 
             #expect(await sheet.save())
@@ -342,7 +342,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func aBalanceThatChangedMeanwhileIsShownAgainAndOnlyTheNextPressRecords() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: "5000")
+            let sheet = try await example.sheet(typing: "5000")
             #expect(sheet.rows.map(\.number) == ["20260301"])
             try await example.uncheck(example.a)
             let version = example.app.reloadKey.dataVersion
@@ -368,7 +368,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func aSecondPressWhileTheWriteRunsRecordsNothingMore() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: "1000")
+            let sheet = try await example.sheet(typing: "1000")
 
             async let first = sheet.save()
             async let second = sheet.save()
@@ -385,7 +385,7 @@ struct UsdConversionSheetModelTests {
 
     @Test func aWriteThatFailsSaysSoAndKeepsTheSheet() async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: "1000")
+            let sheet = try await example.sheet(typing: "1000")
             try await example.database.execute(
                 "CREATE TRIGGER refuse BEFORE INSERT ON usd_conversion BEGIN SELECT RAISE(ABORT, 'refused'); END")
 
@@ -408,7 +408,7 @@ struct UsdConversionSheetModelTests {
     @Test(arguments: Edit.allCases)
     func whatAPressSaidGoesWithAChangeOfTheDayOrTheAmount(edit: Edit) async throws {
         try await Self.withExample { example in
-            let sheet = await example.sheet(typing: "5000")
+            let sheet = try await example.sheet(typing: "5000")
             try await example.uncheck(example.a)
             #expect(await sheet.save() == false)
 
@@ -432,7 +432,7 @@ struct UsdConversionSheetModelTests {
         try await Self.withExample { example in
             _ = try await example.app.backUpNow()
             let backup = try #require(try example.app.backups.localBackups().first)
-            let sheet = await example.sheet(typing: "1000")
+            let sheet = try await example.sheet(typing: "1000")
 
             _ = try await example.app.restoreWhileOpen(from: backup.url, recoveryCode: nil)
 

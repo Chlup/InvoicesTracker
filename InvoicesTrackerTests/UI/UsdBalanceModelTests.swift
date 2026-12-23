@@ -332,6 +332,79 @@ struct UsdBalanceModelTests {
         }
     }
 
+    // MARK: The app
+
+    /// The app holds the model of the screen (`AppModel.usdBalanceModel`), which so holds the app weakly: the app and
+    /// its data go when nothing else holds them, also while a removal waits to be confirmed. What is left of the model
+    /// has nothing to read, records nothing and removes nothing.
+    @Test func theAppIsNotKeptAliveByTheUsdBalanceItHolds() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        weak var released: AppModel?
+        var held: UsdBalanceModel?
+        var id: Int64 = 0
+        do {
+            let app = makeAppModel(in: directory)
+            try await startFresh(app)
+            let database = try #require(app.database)
+            try await database.insertCNBRates(
+                dollarRows(from: "2025-01-02", through: "2026-10-16", rate: "21.000"))
+            try await Self.storeConversionOf2025(in: database, app: app)
+            let model = app.usdBalanceModel
+            await model.load()
+            id = try #require(try await database.usdLedger(through: app.today).conversions.first).id
+            // As the screen asks the window for the dialog that removes the conversion.
+            let summary = try #require(model.removalSummary(of: id))
+            app.usdConversionRemoval = UsdConversionRemovalRequest(
+                summary: summary, remove: { await model.remove(summary.conversionID) })
+            held = model
+            released = app
+            await database.close()
+        }
+
+        #expect(released == nil)
+        let orphan = try #require(held)
+        #expect(orphan.data != nil)
+        #expect(orphan.conversionSheet() == nil)
+        #expect(await orphan.remove(id) == false)
+        await orphan.loadFXStates()
+        #expect(orphan.fxStates.map(\.year) == [2025])
+        await orphan.load()
+        #expect(orphan.errorText == UsdBalanceText.loadFailure)
+        #expect(orphan.data == nil)
+    }
+
+    /// A load waits for the yearly files of the ČNB without holding the app.
+    @Test func theAppIsNotKeptAliveByALoadThatWaitsForAYearlyFile() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let gate = Gate()
+        let (url, file) = try Self.yearly(2025, answeredWith: 2025)
+        weak var released: AppModel?
+        var held: UsdBalanceModel?
+        var loading: Task<Void, Never>?
+        do {
+            let app = makeAppModel(
+                in: directory, http: GatedHTTPClient(base: StubHTTPClient([url: file]), gate: gate))
+            try await startFresh(app)
+            let database = try #require(app.database)
+            try await Self.store("20250901", paid: "2025-09-01", in: database, app: app)
+            let model = app.usdBalanceModel
+            loading = Task { await model.load() }
+            try await waitUntil { model.data != nil }
+            held = model
+            released = app
+        }
+
+        // What the app had started lets go of it in its own time.
+        try await waitUntil { released == nil }
+        await gate.open()
+        await loading?.value
+
+        #expect(held?.errorText == UsdBalanceText.loadFailure)
+        #expect(held?.data == nil)
+    }
+
     // MARK: The way to the screen and from it
 
     @Test func showingTheBalanceSelectsAllYears() async throws {
