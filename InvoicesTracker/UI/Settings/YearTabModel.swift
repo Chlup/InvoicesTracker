@@ -9,7 +9,7 @@ import Observation
 /// - The tab loads again whenever what the data depends on changes (`AppModel.reloadKey`), for the year selected then.
 /// - Every choice is saved at once, through the year's one-transaction update (`Database.updateYearSettings`), and the
 ///   app is told (`didWrite()`); a value the computation would refuse is never saved. The conversion of the income is
-///   chosen through the app (`AppModel.setFXMethod(_:year:)`), which converts the year's payments again, and a uniform
+///   chosen through the app (`AppModel.setFXMethod(_:year:keepingLaterYears:)`), which converts the year's payments again, and a uniform
 ///   rate entered by hand, edited or removed has the app convert them too, by the method the year uses then
 ///   (`AppModel.convertPaymentsAfterUniformRatesChanged(year:)`). The uniform rate can be chosen only while the year
 ///   has it (`YearFXState`).
@@ -232,7 +232,7 @@ final class YearTabModel {
 
     /// How the income in other currencies is converted: at the ČNB rate of the day it came, or at the uniform rate of
     /// the year, which can be chosen only while the year has it (`canChooseUniform`). The choice is shown at once and
-    /// made by the app (`AppModel.setFXMethod(_:year:)`), which stores it and converts the year's payments again; then
+    /// made by the app (`AppModel.setFXMethod(_:year:keepingLaterYears:)`), which stores it and converts the year's payments again; then
     /// the tab loads again. A choice that cannot be saved, or is not taken, is taken back, and what failed is said in
     /// `saveFailure`.
     func setFXMethod(_ method: IncomeFXMethod) async {

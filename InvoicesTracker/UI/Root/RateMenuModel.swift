@@ -8,7 +8,7 @@ import Observation
 /// The menu is made when it opens. It shows at once what the window has read of the year (`AppModel.shownYearFX`), then
 /// reads the year itself with the levies of each conversion (`AppModel.levyComparison(year:)`), which are worked out
 /// whenever the menu opens and never stored, and again whenever what they depend on changes while it is open. A choice
-/// is made by the app (`AppModel.setFXMethod(_:year:)`), which converts the payments of the year again; the menu stays
+/// is made by the app (`AppModel.setFXMethod(_:year:keepingLaterYears:)`), which converts the payments of the year again; the menu stays
 /// open, saying what went wrong, when it could not be saved or the payments could not be converted.
 @MainActor
 @Observable

@@ -3,7 +3,7 @@ import Testing
 @testable import InvoicesTracker
 
 /// How a year converts its income in other currencies: what it can use (`fxState(year:)`), the choice
-/// (`setFXMethod(_:year:)`), and the payments converted again whenever the method a year uses may have changed — a
+/// (`setFXMethod(_:year:keepingLaterYears:)`), and the payments converted again whenever the method a year uses may have changed — a
 /// payment recorded or removed, an invoice edited or deleted, an import. The data is invented, the ČNB rates of dollars
 /// and euros are those of the fixtures of 2025 and 2026, and the clock is at noon of 17. 10. 2026: 2026 is the current
 /// year, whose uniform rate is not published yet, and 2025 has the uniform rates that ship with the app (1 USD =
@@ -556,6 +556,103 @@ struct AppModelFXTests {
             #expect(try await payment(of: paid.id, in: app) == paid.payment, "\(year)")
             #expect(try await app.fxState(year: year).chosen == .cnbDaily, "\(year)")
         }
+    }
+
+    // MARK: A switch that keeps the later years
+
+    /// A switch of one year that keeps the later years stores for the next year, which has no settings of its own, the
+    /// settings it has now, so that neither it nor the years that take their choices from it change.
+    @Test func aSwitchOfOneYearKeepsTheNextYearAsItWas() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        try await storeDollarRatesOf2022To2024(in: database)
+        try await database.saveYearSettings(YearSettings(year: 2023))
+        let paid = try await storeDollarsPaid(in: [2023, 2024, 2025], in: app)
+        let before = try await database.yearSettings(2024)
+
+        #expect(await app.setFXMethod(.uniform, year: 2023, keepingLaterYears: true) == .saved)
+
+        #expect(try await database.storedSettingsYears() == [2023, 2024])
+        #expect(try await database.yearSettings(2024) == before)
+        #expect(try await payment(of: try #require(paid[2023]).id, in: app).conversion == .uniform)
+        for year in [2024, 2025] {
+            #expect(try await payment(of: try #require(paid[year]).id, in: app) == paid[year]?.payment, "\(year)")
+            #expect(try await app.fxState(year: year).chosen == .cnbDaily, "\(year)")
+        }
+    }
+
+    /// The current year after a year that is over keeps its choice too: 2025 has settings of its own, 2026 none.
+    @Test func aSwitchOfTheLastYearKeepsTheCurrentYearAsItWas() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        try await database.saveYearSettings(YearSettings(year: 2025))
+        let dollars = try await storePaid(
+            invoice("20260301", .usd, 1_000_000, issued: "2026-03-01"), on: "2026-03-02", in: app)
+        let before = try await database.yearSettings(2026)
+
+        #expect(await app.setFXMethod(.uniform, year: 2025, keepingLaterYears: true) == .saved)
+
+        #expect(try await database.storedSettingsYears() == [2025, 2026])
+        #expect(try await database.yearSettings(2026) == before)
+        #expect(try await payment(of: dollars.id, in: app) == dollars.payment)
+    }
+
+    /// A next year with settings of its own is left as it is: nothing is stored over them.
+    @Test func aSwitchThatKeepsTheLaterYearsLeavesTheSettingsOfTheNextYear() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        var next = YearSettings(year: 2025)
+        next.expensePercent = 40
+        try await database.saveYearSettings(next)
+
+        #expect(await app.setFXMethod(.uniform, year: 2024, keepingLaterYears: true) == .saved)
+
+        #expect(try await database.yearSettings(2025) == next)
+    }
+
+    /// The choice and the settings of the next year are stored together or not at all: when the choice cannot be
+    /// stored, the next year gets no settings either, and no payment changes.
+    @Test func aSwitchThatCannotBeStoredLeavesBothYearsAsTheyWere() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        try await storeDollarRatesOf2022To2024(in: database)
+        try await database.saveYearSettings(YearSettings(year: 2023))
+        let paid = try await storeDollarsPaid(in: [2023, 2024], in: app)
+        let chosen = try await database.yearSettings(2023)
+        // The next year can be stored, the year switched cannot.
+        try await database.execute(
+            "CREATE TRIGGER refuse_2023 BEFORE INSERT ON year_settings WHEN NEW.year = 2023"
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END")
+
+        #expect(await app.setFXMethod(.uniform, year: 2023, keepingLaterYears: true) == .notSaved)
+
+        #expect(try await database.storedSettingsYears() == [2023])
+        #expect(try await database.yearSettings(2023) == chosen)
+        for (year, invoice) in paid {
+            #expect(try await payment(of: invoice.id, in: app) == invoice.payment, "\(year)")
+        }
+    }
+
+    /// The current year has no later year to keep, and a choice that changes nothing keeps none.
+    @Test func nothingIsStoredForALaterYearWithoutNeed() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        try await database.updateYearSettings(2026) { $0.incomeFXMethod = .uniform }
+
+        #expect(await app.setFXMethod(.cnbDaily, year: 2026, keepingLaterYears: true) == .saved)
+        #expect(await app.setFXMethod(.cnbDaily, year: 2024, keepingLaterYears: true) == .unchanged)
+
+        #expect(try await database.storedSettingsYears() == [2026])
     }
 
     // MARK: Opening the data

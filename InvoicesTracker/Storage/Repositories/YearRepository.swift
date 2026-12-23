@@ -33,15 +33,35 @@ extension Database {
     @discardableResult
     func updateYearSettings(_ year: Int, _ change: @Sendable (inout YearSettings) -> Void) throws -> YearSettings {
         try write { connection in
-            var settings =
-                try YearSettings.stored(year: year, in: connection)
-                ?? YearSettings.startingPoint(year: year, in: connection)
-            change(&settings)
-            settings.year = year
-            try settings.validateForStoring()
-            try settings.store(in: connection)
-            return settings
+            try updateYearSettings(year, in: connection, change)
         }
+    }
+
+    /// Changes the settings of `year` as `updateYearSettings(_:_:)` does, and first stores for `keptYear`, when it has
+    /// none of its own, the settings it has now (`storeYearSettingsIfMissing(_:in:)`), in the same transaction: a later
+    /// year that took its choices from `year` keeps them, and both years are stored or neither is.
+    @discardableResult
+    func updateYearSettings(
+        _ year: Int, keeping keptYear: Int, _ change: @Sendable (inout YearSettings) -> Void
+    ) throws -> YearSettings {
+        try write { connection in
+            try storeYearSettingsIfMissing(keptYear, in: connection)
+            return try updateYearSettings(year, in: connection, change)
+        }
+    }
+
+    /// The change of `updateYearSettings` for a write that runs already, so it takes its connection.
+    private func updateYearSettings(
+        _ year: Int, in connection: SQLiteConnection, _ change: @Sendable (inout YearSettings) -> Void
+    ) throws -> YearSettings {
+        var settings =
+            try YearSettings.stored(year: year, in: connection)
+            ?? YearSettings.startingPoint(year: year, in: connection)
+        change(&settings)
+        settings.year = year
+        try settings.validateForStoring()
+        try settings.store(in: connection)
+        return settings
     }
 
     /// The years that have stored settings, the oldest first.
@@ -52,7 +72,8 @@ extension Database {
     }
 
     /// Stores the settings `yearSettings(_:)` gives `year` when the year has none of its own, for a write that adds a
-    /// row belonging to the year (the year of a child), so it takes the connection of that write. They are the
+    /// row belonging to the year (the year of a child) or a change of an earlier year that must leave this one as it
+    /// is, so it takes the connection of that write. They are the
     /// defaults with the choices of the nearest earlier stored year, the method of converting income included: what
     /// the year took from that year stays as it was, and so do the years after it that take their choices from it.
     func storeYearSettingsIfMissing(_ year: Int, in connection: SQLiteConnection) throws {
