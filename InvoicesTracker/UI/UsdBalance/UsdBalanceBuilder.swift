@@ -218,7 +218,7 @@ nonisolated enum UsdBalanceBuilder {
         rate + CzechFormat.noBreakSpace + "Kč/USD"
     }
 
-    /// The difference as a share of the value when the money came: "+1,4 %", "0,0 %", and "" when that value is nothing.
+    /// The difference as a share of the value when the money came, such as "+1,4 %", or "" when that value is nothing.
     private static func percent(_ difference: Int64, of base: Int64) -> String {
         guard base != 0 else { return "" }
         let share = DecimalMath.rounded(Decimal(difference) / Decimal(base), scale: 3, .plain)
