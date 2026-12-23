@@ -9,9 +9,10 @@ extension PaymentSheetModel: Identifiable {
 
 /// The sheet of the payment of an invoice, "Označit jako uhrazenou", or "Upravit platbu" for the payment it has: the
 /// day the money arrived, with why it cannot be saved when it is out of range, how the income in crowns is worked out
-/// (the method of the year, or the amount the bank credited), the notice about a rate that is not published yet, and
-/// what the payment adds to the levies of its year. The footer has Zrušit and the button that saves at its trailing
-/// end, and, for a payment the invoice has, "Odebrat platbu…" at its leading end.
+/// (the method of the year, or the amount the bank credited), the notice about a rate that is not published yet, the
+/// note of what saving would take from the dollars of the invoice, and what the payment adds to the levies of its
+/// year. The footer has Zrušit and the button that saves at its trailing end, and, for a payment the invoice has,
+/// "Odebrat platbu…" at its leading end.
 ///
 /// "Odebrat platbu…" takes the same sheet to its second step, which removes the payment: in a narrower sheet, what
 /// removing it does, in the red note of an error with the triangle of a warning, and the field where the number of the
@@ -112,7 +113,8 @@ struct MarkPaidSheet: View {
     }
 
     /// The payment: the day and the amount, how the income in crowns is worked out (or, for an invoice in crowns, what
-    /// it is), what the payment adds to the levies, why the latest save failed, and the footer.
+    /// it is), what becomes of the dollars of the invoice, what the payment adds to the levies, why the latest save
+    /// failed, and the footer.
     @ViewBuilder
     private var paymentStep: some View {
         facts
@@ -124,6 +126,9 @@ struct MarkPaidSheet: View {
                 .foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
                 .insetPanel(horizontal: 12, vertical: 10)
+        }
+        if let notice = model.usdNotice {
+            Note(.attention, text: notice)
         }
         if model.effect != nil {
             effectBox

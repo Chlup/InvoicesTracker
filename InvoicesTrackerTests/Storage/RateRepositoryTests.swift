@@ -56,6 +56,28 @@ struct RateRepositoryTests {
         try await database.cnbRate(currency, on: civilDate(day))
     }
 
+    // MARK: Dollar rows of a stretch of days
+
+    @Test func theDollarRowsOfAStretchReachBackAndForwardAsFarAsTheLookupNeeds() async throws {
+        let (database, directory) = try await databaseHolding(rows([2025, 2026]))
+        defer { removeTemporaryDirectory(directory) }
+
+        let found = try await database.usdRateRows(from: civilDate("2026-01-01"), through: civilDate("2026-01-05"))
+
+        #expect(found.allSatisfy { $0.currency == .usd })
+        #expect(
+            found.map(\.declaredOn.iso) == ["2025-12-30", "2025-12-31", "2026-01-02", "2026-01-05", "2026-01-06"])
+    }
+
+    @Test func theDollarRowsOfAStretchAfterTheNewestRateHoldThatRate() async throws {
+        let (database, directory) = try await databaseHolding(rows([2025]))
+        defer { removeTemporaryDirectory(directory) }
+
+        let found = try await database.usdRateRows(from: civilDate("2026-03-02"), through: civilDate("2026-03-06"))
+
+        #expect(found.map(\.declaredOn.iso) == ["2025-12-31"])
+    }
+
     // MARK: Inserting rows
 
     @Test func insertedRowsAreStoredAsExactTextWithTheDayAsISOText() async throws {
@@ -426,6 +448,13 @@ struct RateRepositoryTests {
                 "rates of a year", CNBRateQueries.ratesBetween,
                 [.currency(.usd), .day(civilDate("2026-01-01")), .day(civilDate("2026-12-31"))]
             ),
+            (
+                "rates of a stretch", CNBRateQueries.ratesOfStretch,
+                [
+                    .currency(.usd), .day(civilDate("2026-03-02")), .currency(.usd), .day(civilDate("2026-03-31")),
+                    .day(civilDate("2026-03-02")), .day(civilDate("2026-03-31")),
+                ]
+            ),
         ]
 
         for statement in statements {
@@ -433,8 +462,10 @@ struct RateRepositoryTests {
                 try connection.query("EXPLAIN QUERY PLAN " + statement.sql, statement.arguments).map { $0.text(3) }
             }
             #expect(!plan.isEmpty, "\(statement.name)")
+            // A statement with a subquery has a line that only introduces it.
             #expect(
-                plan.allSatisfy { $0.hasPrefix("SEARCH cnb_rate USING") && $0.contains("INDEX") },
+                plan.filter { !$0.hasPrefix("SCALAR SUBQUERY") }
+                    .allSatisfy { $0.hasPrefix("SEARCH cnb_rate USING") && $0.contains("INDEX") },
                 "\(statement.name): \(plan)")
         }
     }

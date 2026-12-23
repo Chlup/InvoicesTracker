@@ -238,6 +238,40 @@ enum SchemaRows {
         )
     }
 
+    /// Turns the stored invoice `invoiceID` and its payment into ones in dollars, converted at a daily rate.
+    static func paidInDollars(_ c: SQLiteConnection, invoiceID: Int64) throws {
+        try c.run("UPDATE invoice SET currency = 'USD' WHERE id = ?", [.integer(invoiceID)])
+        try c.run(
+            """
+            UPDATE payment SET
+                conversion = 'cnbDaily', rate_currency = 'USD', rate_amount = 1, rate_value = '21.359',
+                rate_declared_on = '2026-10-15'
+            WHERE invoice_id = ?
+            """,
+            [.integer(invoiceID)]
+        )
+    }
+
+    /// Marks the money of an invoice as still in dollars.
+    static func usdKept(_ c: SQLiteConnection, invoiceID: Int64) throws {
+        try c.run("INSERT INTO usd_kept(invoice_id) VALUES (?)", [.integer(invoiceID)])
+    }
+
+    /// A conversion of dollars on `day`, with no parts yet.
+    static func usdConversion(_ c: SQLiteConnection, id: Int64, day: String = "2026-10-20") throws {
+        try c.run("INSERT INTO usd_conversion(id, date) VALUES (?, ?)", [.integer(id), .text(day)])
+    }
+
+    /// What the conversion `conversionID` took from the invoice `invoiceID`, in cents.
+    static func usdConversionPart(
+        _ c: SQLiteConnection, conversionID: Int64, invoiceID: Int64, amountMinor: Int64 = 100_000
+    ) throws {
+        try c.run(
+            "INSERT INTO usd_conversion_part(conversion_id, invoice_id, amount_minor) VALUES (?, ?, ?)",
+            [.integer(conversionID), .integer(invoiceID), .integer(amountMinor)]
+        )
+    }
+
     private static func number(_ value: Int64?) -> SQLValue {
         value.map { SQLValue.integer($0) } ?? .null
     }

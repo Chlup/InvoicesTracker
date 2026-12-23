@@ -67,6 +67,11 @@ nonisolated struct ImportSummary: Codable, Sendable, Hashable {
     /// The numbers of the invoices the import overwrote ("Přepsané"): those it updated and those it flagged as
     /// cancelled. A log stored before the summary kept them has none.
     var overwrittenItems: [String] = []
+
+    /// A line for each invoice whose mark as kept in dollars, recorded conversions or dollars left the import changed
+    /// ("Zůstatek v USD"), in the order of `overwrittenItems` (`UsdImportLines`). A log stored before the summary kept
+    /// them has none.
+    var usdItems: [String] = []
 }
 
 nonisolated extension ImportSummary {
@@ -85,7 +90,7 @@ nonisolated extension ImportSummary {
     }
 
     /// Reads a summary from the import log. A log stored before a field was added to the summary does not have it:
-    /// the year (`newestYear`) and the supplier are nil then, and `notes` and `overwrittenItems` are
+    /// the year (`newestYear`) and the supplier are nil then, and `notes`, `overwrittenItems` and `usdItems` are
     /// empty. Every other field must be there.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -107,7 +112,8 @@ nonisolated extension ImportSummary {
             exportSupplier: try container.decodeIfPresent(Supplier.self, forKey: .exportSupplier),
             newestYear: try container.decodeIfPresent(Int.self, forKey: .newestYear),
             notes: try container.decodeIfPresent([String].self, forKey: .notes) ?? [],
-            overwrittenItems: try container.decodeIfPresent([String].self, forKey: .overwrittenItems) ?? []
+            overwrittenItems: try container.decodeIfPresent([String].self, forKey: .overwrittenItems) ?? [],
+            usdItems: try container.decodeIfPresent([String].self, forKey: .usdItems) ?? []
         )
     }
 }

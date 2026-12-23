@@ -38,8 +38,7 @@ struct ComputedUniformRateStorageTests {
 
         let database = try Database(fileURL: fileURL, key: key)
 
-        #expect(Schema.latestVersion == 5)
-        #expect(try await database.schemaVersion() == 5)
+        #expect(try await database.schemaVersion() == Schema.latestVersion)
         let rates = try await database.uniformRates(year: 2025)
         #expect(!rates.isEmpty)
         #expect(rates.allSatisfy { $0.origin == .builtIn && $0.computedMonths == nil })

@@ -9,8 +9,8 @@ struct ScreenTests {
     @Test func theSidebarNamesTheScreens() {
         #expect(
             Screen.allCases.map(\.title) == [
-                "Přehled", "Faktury", "Zálohy a odpočty", "Výpočet", "Odhad odvodů", "Odběratelé", "Simulátor",
-                "Rozpočet", "Nastavení", "Import",
+                "Přehled", "Faktury", "Zálohy a odpočty", "Výpočet", "Odhad odvodů", "Odběratelé", "Zůstatek v USD",
+                "Simulátor", "Rozpočet", "Nastavení", "Import",
             ])
     }
 
@@ -44,6 +44,11 @@ struct ScreenTests {
                     title: "Odhad odvodů",
                     subtitle: "Rok 2026 · odhad příjmů a odvodů za celý rok z faktur do 30.\u{00A0}10.\u{00A0}2026"),
                 ScreenHeader(title: "Odběratelé", subtitle: "Výchozí údaje a šablony pro nové faktury"),
+                ScreenHeader(
+                    title: "Zůstatek v USD",
+                    subtitle:
+                        "Všechny roky · kolik z přijatých plateb máte v dolarech a jestli je kurz lepší než v den, "
+                        + "kdy přišly"),
                 ScreenHeader(title: "Simulátor", subtitle: "Kolik zaplatíte na odvodech při zvoleném příjmu"),
                 ScreenHeader(
                     title: "Rozpočet",
@@ -53,6 +58,19 @@ struct ScreenTests {
                     title: "Import faktur",
                     subtitle: "Exporty CSV a ISDOC z Fakturoidu · obvykle jen jednou, při přechodu do aplikace"),
             ])
+    }
+
+    /// Zůstatek v USD has a year of its own, which its line names, whatever year the app shows.
+    @Test func theBalanceInDollarsNamesItsOwnYear() {
+        let header = Screen.usdBalance.header(
+            year: 2026, asOf: today, today: today, incomeFX: .uniform, usdYear: 2025)
+
+        #expect(header.title == "Zůstatek v USD")
+        #expect(
+            header.subtitle
+                == "Platby přijaté v roce 2025 · kolik z nich máte v dolarech a jestli je kurz lepší než v den, "
+                + "kdy přišly"
+        )
     }
 
     /// A past year is shown as of its last day, and a year without rules of its own names the rules it is estimated

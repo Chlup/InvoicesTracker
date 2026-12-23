@@ -160,6 +160,38 @@ struct MarkPaidSheetWindowTests {
         }
     }
 
+    /// The note of what the dollars lose stands under the choices and above the box of the effect, once the amount
+    /// from the bank is chosen.
+    @Test func theNoteOfTheDollarsStandsBetweenTheChoicesAndTheEffect() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let database = try #require(app.database)
+        #expect(try await database.setKeptInUSD(true, invoiceID: 10, today: app.today))
+        let model = PaymentSheetModel(app: app, invoice: try #require(try await database.invoice(id: 10)))
+        let calls = Calls()
+        let note = "Zůstatek v USD klesne o 14\u{00A0}350,00\u{00A0}USD."
+
+        try await withHostedView(sheet(of: model, in: app, calls: calls), size: Self.size) { window in
+            try await withAccessibilityElements {
+                try await waitUntil { model.preview != nil }
+                try await layOut(window)
+                #expect(frameOfText(startingWith: note, in: window) == nil)
+
+                model.useBankCZK = true
+                model.bankCZKText = "300 000"
+
+                try await waitUntil { model.usdNotice != nil && model.effect != nil }
+                try await waitUntil { frameOfText(startingWith: note, in: window) != nil }
+                let said = try #require(frameOfText(startingWith: note, in: window))
+                let amount = try #require(frameOfText(startingWith: "Částka v Kč", in: window))
+                let effect = try #require(frameOfText(startingWith: "Dopad platby na odvody 2026", in: window))
+                // The frames are in the coordinates of the screen, whose origin is at the bottom left.
+                #expect(said.maxY <= amount.minY && effect.maxY <= said.minY, "\(amount) \(said) \(effect)")
+            }
+        }
+    }
+
     /// Esc in the removal step is Zpět, not Zrušit: the sheet shows the payment again, with the day as it was changed
     /// before the step, and nothing is removed. "Odebrat platbu…" shows the step again with the number typed so far.
     @Test func escInTheRemovalStepGoesBackToThePaymentWithWhatWasTyped() async throws {

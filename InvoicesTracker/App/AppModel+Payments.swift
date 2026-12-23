@@ -17,7 +17,7 @@ extension AppModel {
     /// so that a choice or a conversion asked for before never reaches the data opened after it.
     ///
     /// Every conversion of payments asks for its turn here, where it starts: a choice of how a year converts its income
-    /// (`setFXMethod(_:year:)`), new ČNB rates (`ratesUpdated()`), a uniform rate stored or removed
+    /// (`setFXMethod(_:year:keepingLaterYears:)`), new ČNB rates (`ratesUpdated()`), a uniform rate stored or removed
     /// (`convertPaymentsAfterUniformRatesChanged(year:)`), payments that changed
     /// (`recomputePaymentsAfterChanges(inYears:)`), the stand-ins of an earlier version
     /// (`convertUniformStandIns()`) and a computed uniform rate that changed
@@ -144,7 +144,7 @@ extension AppModel {
 
 // MARK: - The conversion of a year
 
-/// What `AppModel.setFXMethod(_:year:)` did.
+/// What `AppModel.setFXMethod(_:year:keepingLaterYears:)` did.
 nonisolated enum FXMethodChange: Sendable, Equatable {
     /// The choice is stored, and the payments of the year, and of the later years that take their choices from it,
     /// are converted by the method each uses now.
@@ -267,31 +267,45 @@ extension AppModel {
     /// `year`, and their payments are converted again too, up to the current year. They keep taking their choices from
     /// it: nothing is stored for them.
     ///
+    /// `keepingLaterYears` changes `year` alone: when the next year, up to the current one, has no settings of its own,
+    /// the settings it has now are stored for it with the choice, in one transaction. So it and the years that take
+    /// their choices from it keep them, also through later changes of `year`.
+    ///
     /// A choice is a conversion in its turn (`convertPaymentsInTurn(_:)`), wherever it comes from (the menu of the
     /// toolbar, Nastavení › Rok): it reads what the year has only once the conversions asked for before it have
     /// stored what they store and converted their payments.
     @discardableResult
-    func setFXMethod(_ method: IncomeFXMethod, year: Int) async -> FXMethodChange {
+    func setFXMethod(
+        _ method: IncomeFXMethod, year: Int, keepingLaterYears: Bool = false
+    ) async -> FXMethodChange {
         await convertPaymentsInTurn { database in
-            await self.storeFXMethod(method, year: year, in: database)
+            await self.storeFXMethod(method, year: year, keepingLaterYears: keepingLaterYears, in: database)
         } ?? .notSaved
     }
 
-    /// `setFXMethod(_:year:)` in its turn, on `database`.
-    private func storeFXMethod(_ method: IncomeFXMethod, year: Int, in database: Database) async -> FXMethodChange {
+    /// `setFXMethod(_:year:keepingLaterYears:)` in its turn, on `database`.
+    private func storeFXMethod(
+        _ method: IncomeFXMethod, year: Int, keepingLaterYears: Bool, in database: Database
+    ) async -> FXMethodChange {
         do {
             let state = try await database.fxState(year: year, today: today)
             guard state.chosen != method, method == .cnbDaily || state.uniform.isReady else { return .unchanged }
-            try await database.updateYearSettings(year) { $0.incomeFXMethod = method }
+            if keepingLaterYears && year < today.year {
+                try await database.updateYearSettings(year, keeping: year + 1) { $0.incomeFXMethod = method }
+            } else {
+                try await database.updateYearSettings(year) { $0.incomeFXMethod = method }
+            }
         } catch {
             Self.log("Saving the conversion of the income of a year", failedWith: error)
             return .notSaved
         }
         // The years whose payments could not be converted again. The later years count from the first of them when
-        // the years with settings of their own, which tell how far they go, cannot be read.
+        // the years with settings of their own, which tell how far they go, cannot be read. A choice that keeps the
+        // later years has none to convert: the next year has settings of its own by now, so no year takes its choices
+        // from `year`, and a failed read must not say that the payments of the next year were not converted.
         var failed: [Int] = []
         var later: [Int] = []
-        if year < today.year {
+        if year < today.year && !keepingLaterYears {
             do {
                 later = Self.yearsInheritingSettings(
                     of: year, storedYears: try await database.storedSettingsYears(), through: today.year)

@@ -96,6 +96,18 @@ private struct AppWindow: View {
                     }
                     .pagePadding([.horizontal, .top])
                 }
+                let usdNotices = usdPreliminaryRateNotices
+                if !usdNotices.isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(usdNotices, id: \.year) { notice in
+                            PreliminaryRateNotice(title: notice.title, sentence: notice.sentence) {
+                                model.selectYear(notice.year)
+                                model.showSettings(.year)
+                            }
+                        }
+                    }
+                    .pagePadding([.horizontal, .top])
+                }
                 screenContent
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,6 +128,12 @@ private struct AppWindow: View {
                 summary: request.summary, delete: request.delete,
                 cancel: { model.invoiceDeletion = nil },
                 deleted: { model.invoiceDeletion = nil })
+        }
+        .windowDialog(item: Bindable(model).usdConversionRemoval, title: { $0.summary.title }) { request in
+            UsdConversionRemovalDialog(
+                summary: request.summary, remove: request.remove,
+                cancel: { model.usdConversionRemoval = nil },
+                removed: { model.usdConversionRemoval = nil })
         }
         .discardQuestion(of: model)
         .sheet(isPresented: chooserShown) {
@@ -153,8 +171,23 @@ private struct AppWindow: View {
         return PreliminaryRateNoticeText.content(state: state, today: model.today)
     }
 
+    /// The notices of Zůstatek v USD: one for each listed year in its selection that converts at a preliminary uniform
+    /// rate, the newest first. None on another screen, and none while the screen has no data.
+    private var usdPreliminaryRateNotices: [(year: Int, title: String, sentence: String)] {
+        let usd = model.usdBalanceModel
+        guard model.screen == .usdBalance, usd.data != nil else { return [] }
+        let selected = usd.selectedYear
+        return usd.fxStates
+            .filter { selected == nil || $0.year == selected }
+            .sorted { $0.year > $1.year }
+            .compactMap { state in
+                PreliminaryRateNoticeText.content(state: state, today: model.today)
+                    .map { (year: state.year, title: $0.title, sentence: $0.sentence) }
+            }
+    }
+
     /// The selected screen: Přehled, Faktury (or the invoice editor in its place), Zálohy a odpočty, Výpočet,
-    /// Odhad odvodů, Odběratelé, Simulátor, Rozpočet, Nastavení and Import.
+    /// Odhad odvodů, Odběratelé, Zůstatek v USD, Simulátor, Rozpočet, Nastavení and Import.
     @ViewBuilder
     private var screenContent: some View {
         switch model.screen {
@@ -174,6 +207,8 @@ private struct AppWindow: View {
             PredictionScreen(app: model)
         case .clients:
             ClientsScreen(app: model)
+        case .usdBalance:
+            UsdBalanceScreen(app: model)
         case .simulator:
             SimulatorScreen(app: model)
         case .budget:
@@ -193,7 +228,8 @@ private struct AppWindow: View {
         guard model.screen == .invoices, let request = model.shownEditorRequest else {
             return model.screen.header(
                 year: model.asOf.year, asOf: model.asOf.asOf, today: model.today, incomeFX: model.shownYearFXMethod,
-                computedRate: model.shownYearUsesComputedRate)
+                computedRate: model.shownYearUsesComputedRate,
+                usdYear: model.screen == .usdBalance ? model.usdBalanceModel.selectedYear : nil)
         }
         if let editor = model.editor {
             return ScreenHeader(title: editor.title, subtitle: editor.subtitle)

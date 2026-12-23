@@ -54,9 +54,10 @@ nonisolated enum ImportText {
         [headline(of: summary), clientsLine(of: summary)]
     }
 
-    /// The lists under the summary: the invoices the import overwrote (one line of their numbers), what is to check,
-    /// what could not be added, and the notes. A list with no item is left out. The rows that the logs of older imports
-    /// kept as the app had them are not listed: an import overwrites what was changed in the app now.
+    /// The lists under the summary: the invoices the import overwrote (one line of their numbers), those whose dollars
+    /// or recorded conversions it changed, what is to check, what could not be added, and the notes. A list with no
+    /// item is left out. The rows that the logs of older imports kept as the app had them are not listed: an import
+    /// overwrites what was changed in the app now.
     static func lists(of summary: ImportSummary) -> [ImportList] {
         var lists: [ImportList] = []
         if !summary.overwrittenItems.isEmpty {
@@ -65,6 +66,14 @@ nonisolated enum ImportText {
                     title: "Přepsané (\(summary.overwrittenItems.count))",
                     note: "U těchto faktur nahradila data ze souborů to, co jste změnili v aplikaci.",
                     items: [summary.overwrittenItems.joined(separator: ", ")]))
+        }
+        if !summary.usdItems.isEmpty {
+            lists.append(
+                ImportList(
+                    title: "Zůstatek v USD (\(summary.usdItems.count))",
+                    note: "Import změnil platbu nebo částku těchto faktur, a proto i zůstatek v dolarech nebo zapsané"
+                        + " směny.",
+                    items: summary.usdItems))
         }
         if !summary.reviewItems.isEmpty {
             lists.append(

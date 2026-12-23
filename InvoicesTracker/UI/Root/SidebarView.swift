@@ -20,6 +20,7 @@ struct SidebarView: View {
             }
             Section("Evidence") {
                 row(.clients)
+                row(.usdBalance)
             }
             Section("Nástroje") {
                 row(.simulator)
@@ -131,6 +132,7 @@ private extension Screen {
         case .computation: "sum"
         case .prediction: "chart.line.uptrend.xyaxis"
         case .clients: "person.2"
+        case .usdBalance: "dollarsign.circle"
         case .simulator: "plus.forwardslash.minus"
         case .budget: "chart.pie"
         case .settings: "gearshape"

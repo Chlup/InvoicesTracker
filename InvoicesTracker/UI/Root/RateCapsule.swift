@@ -10,6 +10,10 @@ import SwiftUI
 /// shown or the data changes, and the menu once a choice in it is stored; until it has been read, the capsule names the
 /// daily rates.
 ///
+/// On Zůstatek v USD it is about the year chosen there instead: with one year it is the ordinary capsule and menu of
+/// that year, with all years it sums up the listed ones ("Kurz podle roku" when they differ) and its menu has a switch
+/// for each (`UsdRateMenu`), and with no year listed it is those of the current year.
+///
 /// The daily capsule has no bezel of its own: the toolbar draws its glass around it, as around the year menu. A tinted
 /// capsule fills the whole of its pill with the tint, as the design draws it. It is a prominent button tinted like Nová
 /// faktura, whose pill the toolbar fills with the tint, so it takes no more room than the glass, and the toolbar still
@@ -21,11 +25,10 @@ struct RateCapsule: View {
     @State private var menuShown = false
 
     var body: some View {
-        let capsule = RateMenuBuilder.capsule(
-            year: model.asOf.year, effective: model.shownYearFXMethod, computed: model.shownYearUsesComputedRate)
-        // The menu hangs on what holds the button, so that a choice in it that changes the tint, and with it the
-        // style of the button, does not take the menu's anchor away.
-        Group {
+        let capsule = shownCapsule
+        // The menu hangs on a stack that stays, so that a choice in it that changes the tint, and with it the style of
+        // the button, does not take the menu's anchor away: a modifier on a group goes to the views in it.
+        ZStack {
             if let tint = tintColor(of: capsule.tone) {
                 button(capsule)
                     .buttonStyle(.borderedProminent)
@@ -40,10 +43,43 @@ struct RateCapsule: View {
         }
         .accessibilityLabel(capsule.accessibilityLabel)
         .popover(isPresented: $menuShown, arrowEdge: .bottom) {
-            RateMenu(app: model) {
-                menuShown = false
+            if showsAllYears {
+                UsdRateMenu(app: model)
+            } else {
+                RateMenu(app: model, year: usdYear) {
+                    menuShown = false
+                }
+                // Another year is another menu.
+                .id(usdYear)
             }
         }
+    }
+
+    /// Whether the capsule sums up the listed years of Zůstatek v USD: that screen shows all of them and lists some.
+    private var showsAllYears: Bool {
+        model.screen == .usdBalance && model.usdBalanceModel.selectedYear == nil
+            && !model.usdBalanceModel.years.isEmpty
+    }
+
+    /// The year of the capsule on Zůstatek v USD when it is about one year: the one chosen there, or the current year
+    /// when none is listed. Nil on the other screens, where it is about the year shown.
+    private var usdYear: Int? {
+        guard model.screen == .usdBalance else { return nil }
+        return model.usdBalanceModel.selectedYear ?? model.today.year
+    }
+
+    /// What the capsule shows now.
+    private var shownCapsule: RateCapsuleContent {
+        if showsAllYears {
+            return UsdRateMenuBuilder.capsule(states: model.usdBalanceModel.fxStates)
+        }
+        guard let year = usdYear else {
+            return RateMenuBuilder.capsule(
+                year: model.asOf.year, effective: model.shownYearFXMethod, computed: model.shownYearUsesComputedRate)
+        }
+        let state = model.usdBalanceModel.fxState(year: year)
+        return RateMenuBuilder.capsule(
+            year: year, effective: state?.effective ?? .cnbDaily, computed: state?.usesComputedRate ?? false)
     }
 
     /// The button of `capsule`, which opens the menu: the exchange icon, the title and the chevron, in the colour of
@@ -87,20 +123,21 @@ struct RateCapsule: View {
 
 // MARK: - The menu
 
-/// The menu of the rate capsule (`RateMenuModel`), in a popover under it: the heading "Cizí měny v roce Y", the daily
-/// ČNB rates and the uniform rate of the year, each with the line under it and the levies of the year with it when
-/// both can be chosen, a check mark at the one the year uses, and the note under them. A choice closes the menu once
-/// the year is converted by it; one that could not be saved keeps the menu open and says so.
+/// The menu of the rate capsule for one year (`RateMenuModel`), in a popover under it: the heading "Cizí měny v roce
+/// Y", the daily ČNB rates and the uniform rate of the year, each with the line under it and the levies of the year
+/// with it when both can be chosen, a check mark at the one the year uses, and the note under them. A choice closes the
+/// menu once the year is converted by it; one that could not be saved keeps the menu open and says so.
 private struct RateMenu: View {
     let app: AppModel
     let close: () -> Void
 
     @State private var menu: RateMenuModel
 
-    init(app: AppModel, close: @escaping () -> Void) {
+    /// The menu of `year`, or of the year shown when `year` is nil.
+    init(app: AppModel, year: Int?, close: @escaping () -> Void) {
         self.app = app
         self.close = close
-        _menu = State(initialValue: RateMenuModel(app: app))
+        _menu = State(initialValue: RateMenuModel(app: app, year: year))
     }
 
     var body: some View {

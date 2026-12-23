@@ -1284,6 +1284,95 @@ struct FakturoidImporterTests {
         #expect(again.unchanged == 1 && again.updated == 0 && again.added == 0)
         #expect(try await database.invoiceCount() == 1)
     }
+
+    // MARK: Dollars kept and converted
+
+    /// Imports a paid invoice of 1 000,00 USD, marks it as kept in dollars and records a conversion of 400,00 USD on
+    /// 11 May 2026. Returns the database, the importer and the id of the invoice.
+    private func importedAndPartlyConverted(
+        in directory: URL, database: Database
+    ) async throws -> (importer: FakturoidImporter, id: Int64) {
+        try await database.insertCNBRates(try cnbYearlyRows([2026]).filter { $0.currency == .usd })
+        let importer = makeImporter(database)
+        _ = try await importFiles(importer, [try file([dollarRow("20260301", paid: "2026-03-02")], in: directory)])
+        let id = try await invoice("20260301", .usd, in: database).id
+        #expect(try await database.setKeptInUSD(true, invoiceID: id, today: UsdBalanceRepositoryTests.today))
+        try await UsdBalanceRepositoryTests.record(40_000, in: database)
+        return (importer, id)
+    }
+
+    @Test func importingTheSameExportAgainSaysNothingOfTheDollarsAndKeepsThem() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let (importer, _) = try await importedAndPartlyConverted(in: directory, database: database)
+        let before = try await database.usdLedger(through: UsdBalanceRepositoryTests.today)
+
+        let summary = try await importFiles(
+            importer, [try file([dollarRow("20260301", paid: "2026-03-02")], in: directory)])
+
+        #expect(summary.usdItems.isEmpty)
+        #expect(try await database.usdLedger(through: UsdBalanceRepositoryTests.today) == before)
+    }
+
+    /// A row that is not paid any more, and one whose VAT cannot be read, which holds the invoice without a payment.
+    @Test(arguments: [["Status": "open", "Paid on": ""], ["Vat": "abc"]])
+    func anImportThatTakesThePaymentAwayNamesTheInvoiceAndTakesItsConversion(changes: [String: String]) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let (importer, _) = try await importedAndPartlyConverted(in: directory, database: database)
+        let row = dollarRow("20260301", paid: "2026-03-02").merging(changes) { _, changed in changed }
+
+        let summary = try await importFiles(importer, [try file([row], in: directory)])
+
+        #expect(summary.usdItems == ["20260301 — už nemá platbu, ze Zůstatku v USD zmizela"])
+        let ledger = try await database.usdLedger(through: UsdBalanceRepositoryTests.today)
+        #expect(ledger.holdings.isEmpty && ledger.conversions.isEmpty)
+        let logged = try #require(try await database.lastImportLog())
+        #expect(try JSONDecoder().decode(ImportSummary.self, from: logged.json).usdItems == summary.usdItems)
+    }
+
+    @Test func anImportThatLowersTheAmountNamesTheInvoiceAndShrinksItsConversion() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        let (importer, _) = try await importedAndPartlyConverted(in: directory, database: database)
+        let row = dollarRow("20260301", paid: "2026-03-02", subtotal: "300,0")
+
+        let summary = try await importFiles(importer, [try file([row], in: directory)])
+
+        #expect(summary.usdItems == ["20260301 — má nižší částku, směny na Kč se zmenšily"])
+        let ledger = try await database.usdLedger(through: UsdBalanceRepositoryTests.today)
+        #expect(ledger.conversions.map(\.amountMinor) == [30_000])
+    }
+
+    /// The rows come in another order than the ids of their invoices, and one of the invoices is flagged as cancelled,
+    /// which keeps its payment and its dollars.
+    @Test func theInvoicesWhoseDollarsChangedAreNamedInTheOrderOfTheOverwrittenOnes() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.insertCNBRates(try cnbYearlyRows([2026]).filter { $0.currency == .usd })
+        let importer = makeImporter(database)
+        let numbers = ["20260301", "20260302", "20260303"]
+        let rows = numbers.map { dollarRow($0, paid: "2026-03-02") }
+        _ = try await importFiles(importer, [try file(rows, in: directory)])
+        for number in numbers {
+            let id = try await invoice(number, .usd, in: database).id
+            #expect(try await database.setKeptInUSD(true, invoiceID: id, today: UsdBalanceRepositoryTests.today))
+        }
+        let cancelled = rows[1].merging(["Status": "cancelled", "Paid on": ""]) { _, changed in changed }
+        let unpaid = [rows[2], rows[0]].map {
+            $0.merging(["Status": "open", "Paid on": ""]) { _, changed in changed }
+        }
+
+        let summary = try await importFiles(
+            importer, [try file([unpaid[0], cancelled, unpaid[1]], in: directory)])
+
+        #expect(summary.overwrittenItems == ["20260303", "20260302", "20260301"])
+        #expect(
+            summary.usdItems == [
+                "20260303 — už nemá platbu, ze Zůstatku v USD zmizela",
+                "20260301 — už nemá platbu, ze Zůstatku v USD zmizela",
+            ])
+    }
 }
 
 /// What an import reports as it saves its invoices, in the order it reports it: "3/11" for the third invoice of eleven.

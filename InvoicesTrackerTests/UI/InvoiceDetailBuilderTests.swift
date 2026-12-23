@@ -1011,4 +1011,64 @@ struct InvoiceDetailBuilderTests {
                 "Pokud jste platbu už uvedli v přiznání nebo v přehledech, opravte ji i tam.",
             ])
     }
+
+    // MARK: Zůstává v USD
+
+    /// The dollars of the paid dollar invoice, 14 350,00 USD of which 5 350,00 USD were converted.
+    private var usdHolding: UsdHolding {
+        UsdHolding(
+            invoiceID: 10, number: "20260902", numberDigits: "20260902", clientName: "Bravo Labs, Inc.",
+            issueDate: civilDate("2026-09-30"), paidOn: civilDate("2026-10-02"), receivedMinor: 1_435_000,
+            conversion: .cnbDaily, rate: storedRate("USD", "21.305", declaredOn: "2026-10-02"), isProvisional: false,
+            isKept: true,
+            parts: [UsdConversionPart(conversionID: 1, date: civilDate("2026-10-10"), amountMinor: 535_000)])
+    }
+
+    private var usdLoss: String {
+        "Zůstatek v USD klesne o 9\u{00A0}000,00\u{00A0}USD. "
+            + "Směny na Kč se zmenší o 5\u{00A0}350,00\u{00A0}USD, které se vzaly z této faktury."
+    }
+
+    @Test func theSectionOfTheDollarsIsThereExactlyWithAHolding() {
+        var input = InvoiceDetailInput(
+            invoice: paidDollarInvoice, asOf: asOf, statusDay: today, duzpRate: nil, paymentEffect: nil,
+            estimate: nil)
+        #expect(InvoiceDetailBuilder.build(input).usd == nil)
+
+        input.usdHolding = usdHolding
+
+        #expect(InvoiceDetailBuilder.build(input).usd?.left == "9\u{00A0}000,00\u{00A0}USD")
+    }
+
+    @Test func deletingAnInvoiceSaysWhatItsDollarsLoseRightAfterItsIncome() throws {
+        let invoice = paidDollarInvoice
+
+        let summary = InvoiceDetailBuilder.deletion(of: invoice, effect: nil, holding: usdHolding)
+
+        try #require(summary.lines.count == 4)
+        #expect(summary.lines[1].hasPrefix("Platba z 2."))
+        #expect(summary.lines[2] == usdLoss)
+        #expect(summary.lines[3].hasPrefix("Pokud jste fakturu poslali"))
+    }
+
+    @Test func removingAPaymentSaysWhatItsDollarsLoseBeforeTheReminder() throws {
+        let summary = InvoiceDetailBuilder.paymentRemoval(of: paidDollarInvoice, effect: nil, holding: usdHolding)
+
+        try #require(summary.lines.count == 4)
+        #expect(summary.lines[1].hasPrefix("Příjem za rok 2026"))
+        #expect(summary.lines[2] == usdLoss)
+        #expect(summary.lines[3].hasPrefix("Pokud jste platbu"))
+    }
+
+    /// An invoice to check has no line about its income, and the line of the dollars stands where it would.
+    @Test func theDialogsOfAnInvoiceToCheckStillSayWhatItsDollarsLose() {
+        var invoice = paidDollarInvoice
+        invoice.review = ReviewFlag(reason: "zrušeno ve Fakturoidu")
+
+        let deletion = InvoiceDetailBuilder.deletion(of: invoice, effect: nil, holding: usdHolding)
+        let removal = InvoiceDetailBuilder.paymentRemoval(of: invoice, effect: nil, holding: usdHolding)
+
+        #expect(deletion.lines[1] == usdLoss)
+        #expect(removal.lines[1] == usdLoss)
+    }
 }

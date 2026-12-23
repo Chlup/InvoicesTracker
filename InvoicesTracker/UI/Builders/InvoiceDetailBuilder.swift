@@ -44,6 +44,13 @@ nonisolated struct InvoiceDetailInput: Sendable {
     /// Whether the year of the payment converts at a uniform rate the app computed (`YearFXState.usesComputedRate`).
     /// The payment's own rate does not say so, so the year's state decides.
     var usesComputedRate = false
+
+    /// The dollars of the invoice, when it holds any that can be kept (`Database.usdHolding`); nil for every other
+    /// invoice, which has no section "Zůstává v USD".
+    var usdHolding: UsdHolding?
+
+    /// The dollar rates from the day of the payment through today, which value the dollars of `usdHolding`.
+    var usdRates = UsdRates(rows: [])
 }
 
 // MARK: - Output
@@ -126,6 +133,9 @@ nonisolated struct InvoiceDetail: Sendable, Hashable {
     var facts: [DetailFact]
     var payment: PaymentDetail?
 
+    /// What the section "Zůstává v USD" says, for an invoice whose money can be held in dollars.
+    var usd: UsdFlagDetail?
+
     /// What a payment would add to the levies and what it would leave after them, for an invoice that is not paid.
     var estimate: String?
 
@@ -199,6 +209,7 @@ nonisolated enum InvoiceDetailBuilder {
                     $0, of: invoice, today: input.statusDay, effect: input.paymentEffect,
                     usesComputedRate: input.usesComputedRate)
             },
+            usd: input.usdHolding.map { UsdFlagBuilder.build($0, rates: input.usdRates) },
             estimate: invoice.payment == nil
                 ? input.estimate.map { estimateText($0, isDraft: invoice.status == .draft) } : nil,
             reviewNote: invoice.review.map { reviewNote($0, isPaid: invoice.payment != nil) },
@@ -209,8 +220,12 @@ nonisolated enum InvoiceDetailBuilder {
     }
 
     /// What the dialog that deletes `invoice` says. `effect` is what the payment adds to the levies of its year, for a
-    /// payment that counts as income; without it the sentence about the payment leaves the levies out.
-    static func deletion(of invoice: Invoice, effect: ReceiptEffect?) -> InvoiceDeletionSummary {
+    /// payment that counts as income; without it the sentence about the payment leaves the levies out. `holding` is
+    /// what the invoice holds in dollars, when it holds any: what deleting it takes from them follows the line about
+    /// the income (`UsdFlagBuilder.lossLine(of:)`).
+    static func deletion(
+        of invoice: Invoice, effect: ReceiptEffect?, holding: UsdHolding? = nil
+    ) -> InvoiceDeletionSummary {
         let total = money(invoice.totalMinor, invoice.currency)
         var lines = [
             "Faktura \(invoice.number) (\(invoice.client.name), \(total)) zmizí ze seznamu faktur, z přehledů"
@@ -224,6 +239,9 @@ nonisolated enum InvoiceDetailBuilder {
                 line += " a odvody o \(CzechFormat.wholeKc(effect.total))"
             }
             lines.append(line + ".")
+        }
+        if let loss = UsdFlagBuilder.lossLine(of: holding) {
+            lines.append(loss)
         }
         if invoice.status != .draft {
             lines.append(
@@ -244,7 +262,11 @@ nonisolated enum InvoiceDetailBuilder {
     /// "Dopad na odvody" of the detail, for a payment that counts as income; without it the sentence about the income
     /// leaves the levies out. The payment of an invoice that does not count as income (one to check) takes no income
     /// away, so that sentence is left out; so is it, with the day in the sub-line, for an invoice without a payment.
-    static func paymentRemoval(of invoice: Invoice, effect: ReceiptEffect?) -> PaymentRemovalSummary {
+    /// `holding` is what the invoice holds in dollars, when it holds any: what removing the payment takes from them is
+    /// said before the reminder of the returns (`UsdFlagBuilder.lossLine(of:)`).
+    static func paymentRemoval(
+        of invoice: Invoice, effect: ReceiptEffect?, holding: UsdHolding? = nil
+    ) -> PaymentRemovalSummary {
         var subtitle = invoice.client.name
         var lines = ["Faktura bude znovu nezaplacená a půjde upravit."]
         if let payment = invoice.payment {
@@ -257,6 +279,9 @@ nonisolated enum InvoiceDetailBuilder {
                 }
                 lines.append(line + ".")
             }
+        }
+        if let loss = UsdFlagBuilder.lossLine(of: holding) {
+            lines.append(loss)
         }
         lines.append("Pokud jste platbu už uvedli v přiznání nebo v přehledech, opravte ji i tam.")
         return PaymentRemovalSummary(

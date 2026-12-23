@@ -1384,6 +1384,131 @@ struct PaymentSheetModelTests {
         #expect(try await #require(app.database).invoice(id: invoice.id) == invoice)
         #expect(app.changeCount == changesBefore)
     }
+
+    // MARK: Zůstatek v USD
+
+    /// The invoice 20260901 of the sample year, 14 350,00 USD paid on 2. 10. 2026: kept in dollars when `kept`, with a
+    /// conversion of 5 350,00 USD on 10. 10. 2026 when `converted`.
+    private func dollarSheet(
+        in app: AppModel, kept: Bool = true, converted: Bool = false
+    ) async throws -> (PaymentSheetModel, Database) {
+        let database = try #require(app.database)
+        if kept || converted {
+            #expect(try await database.setKeptInUSD(true, invoiceID: 10, today: app.today))
+        }
+        if converted {
+            try await UsdBalanceRepositoryTests.record(
+                535_000, on: civilDate("2026-10-10"), today: app.today, in: database)
+        }
+        if !kept {
+            #expect(try await database.setKeptInUSD(false, invoiceID: 10, today: app.today))
+        }
+        let invoice = try #require(try await database.invoice(id: 10))
+        let model = PaymentSheetModel(app: app, invoice: invoice)
+        await model.recompute()
+        return (model, database)
+    }
+
+    private var usdLoss: String {
+        "Zůstatek v USD klesne o 9\u{00A0}000,00\u{00A0}USD. "
+            + "Směny na Kč se zmenší o 5\u{00A0}350,00\u{00A0}USD, které se vzaly z této faktury."
+    }
+
+    /// The note is there as soon as the amount from the bank is chosen, before an amount is typed, and saving the
+    /// amount then does what it says.
+    @Test func theAmountFromTheBankSaysWhatTheDollarsLose() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let (model, database) = try await dollarSheet(in: app, converted: true)
+        #expect(model.usdNotice == nil)
+
+        model.useBankCZK = true
+        await model.recompute()
+
+        #expect(model.usdNotice == usdLoss)
+        // The amount wins over the day.
+        model.date = civilDate("2026-10-12")
+        await model.recompute()
+        #expect(model.usdNotice == usdLoss)
+
+        model.bankCZKText = "300 000"
+        try await model.save()
+
+        #expect(try await database.usdHolding(ofInvoice: 10, today: app.today) == nil)
+        #expect(try await database.usdLedger(through: app.today).conversions.isEmpty)
+    }
+
+    @Test func aDayAfterAConversionSaysThatItGoesAndSavingItDoesSo() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let (model, database) = try await dollarSheet(in: app, converted: true)
+
+        model.date = civilDate("2026-10-10")
+        await model.recompute()
+        #expect(model.usdNotice == nil)
+        // A day that cannot be saved says nothing of the conversions.
+        model.date = civilDate("2026-10-18")
+        await model.recompute()
+        #expect(model.usdNotice == nil)
+        model.date = civilDate("2026-10-12")
+        await model.recompute()
+
+        #expect(
+            model.usdNotice
+                == "Směna z 10.\u{00A0}10.\u{00A0}2026 byla dřív než nový den platby. "
+                + "Odebere se z této faktury a dolary se vrátí do zůstatku.")
+
+        try await model.save()
+
+        let holding = try #require(try await database.usdHolding(ofInvoice: 10, today: app.today))
+        #expect(holding.parts.isEmpty)
+        #expect(holding.leftMinor == 1_435_000)
+    }
+
+    @Test func anInvoiceUncheckedByHandIsNotSaidToGetItsDollarsBackAndDoesNot() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let (model, database) = try await dollarSheet(in: app, kept: false, converted: true)
+
+        model.date = civilDate("2026-10-12")
+        await model.recompute()
+
+        #expect(
+            model.usdNotice
+                == "Směna z 10.\u{00A0}10.\u{00A0}2026 byla dřív než nový den platby. Odebere se z této faktury.")
+
+        try await model.save()
+
+        let holding = try #require(try await database.usdHolding(ofInvoice: 10, today: app.today))
+        #expect(holding.parts.isEmpty)
+        #expect(holding.isKept == false)
+    }
+
+    @Test func nothingIsSaidOfTheDollarsWhenNothingWouldBeLost() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeApp(in: directory)
+        let (model, database) = try await dollarSheet(in: app, kept: false)
+
+        model.useBankCZK = true
+        await model.recompute()
+        #expect(model.usdNotice == nil)
+        model.useBankCZK = false
+        model.date = civilDate("2026-10-12")
+        await model.recompute()
+        #expect(model.usdNotice == nil)
+
+        // An invoice that is not paid holds no dollars.
+        let unpaid = try #require(try await database.invoice(id: 12))
+        let other = PaymentSheetModel(app: app, invoice: unpaid)
+        other.useBankCZK = true
+        await other.recompute()
+        #expect(other.usdNotice == nil)
+    }
+
 }
 
 /// The removal step of the payment sheet: "Odebrat platbu…" takes the sheet to it, with what removing the payment does

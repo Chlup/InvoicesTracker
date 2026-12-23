@@ -150,8 +150,10 @@ struct ContainerNamesTests {
                 try await waitUntil { window.title == "Faktury" }
                 try await withAccessibilityElements {
                     try await expectContainers(
-                        ["Které faktury", "Seznam faktur", "Souhrn", "Detail faktury", "Platba", "Dopad na odvody"],
-                        in: window, "Faktury")
+                        [
+                            "Které faktury", "Seznam faktur", "Souhrn", "Detail faktury", "Platba", "Zůstává v USD",
+                            "Dopad na odvody",
+                        ], in: window, "Faktury")
                 }
             }
         }
@@ -209,6 +211,25 @@ struct ContainerNamesTests {
                     try await expectContainers(
                         ["Seznam odběratelů", "Souhrn", "Detail odběratele", "Šablony faktur"],
                         in: window, "Odběratelé")
+                }
+            }
+        }
+    }
+
+    /// Zůstatek v USD names its result and the comparison in it, the two tables and their summary rows as the
+    /// prototype names them.
+    @Test func theCardsAndTheTablesOfZustatekVUSDAreNamedAsThePrototypeNamesThem() async throws {
+        try await EditorFixture.with { f in
+            try await UsdBalanceWindowTests.keepDollars(of: f)
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                f.app.screen = .usdBalance
+                try await waitUntil { window.title == "Zůstatek v USD" }
+                try await withAccessibilityElements {
+                    try await expectContainers(
+                        [
+                            "Kolik zůstává v USD", "Směna dnes proti dni přijetí", "Faktury s penězi v USD", "Souhrn",
+                            "Směny na Kč", "Souhrn směn",
+                        ], in: window, "Zůstatek v USD")
                 }
             }
         }

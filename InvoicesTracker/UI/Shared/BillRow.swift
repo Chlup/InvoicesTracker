@@ -38,6 +38,25 @@ nonisolated enum BillValueStyle: Sendable, Hashable {
     case title2Bold
 }
 
+/// The colour of the value of a row where it says which way a figure has moved, and not the colour of text.
+nonisolated enum BillValueTone: Sendable, Hashable {
+    /// In the person's favour, in green.
+    case positive
+
+    /// Against them, in the orange of attention.
+    case attention
+}
+
+/// The colours of the tones of a value, from the palette.
+extension BillValueTone {
+    var color: Color {
+        switch self {
+        case .positive: Palette.greenText
+        case .attention: Palette.orangeText
+        }
+    }
+}
+
 /// The line above a row of a bill where it is not the one the style and the sign of the row give
 /// (`BillRow.standardRule`). The first case is named `hidden` and not `none`, as where a `BillRule?` is expected,
 /// `.none` is nil, which is the rule the row would have anyway.
@@ -84,6 +103,9 @@ nonisolated struct BillRow: Identifiable, Sendable, Hashable {
 
     /// The font of the value, or nil for the one its style gives: the weight of the label, and title 2 on a total.
     var valueStyle: BillValueStyle? = nil
+
+    /// The colour of the value, or nil for the colour of text.
+    var valueTone: BillValueTone? = nil
 
     /// The line above the row, or nil for the one its style and sign give (`standardRule`).
     var rule: BillRule? = nil
@@ -235,7 +257,7 @@ struct BillRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(verbatim: row.value)
                 .font(valueFont)
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(row.valueTone?.color ?? Palette.text)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: true, vertical: false)

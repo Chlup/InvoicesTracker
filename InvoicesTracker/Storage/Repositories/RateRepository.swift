@@ -1,8 +1,8 @@
 import Foundation
 
-/// The statements `cnbRate`, `latestCNBRate` and `meanCNBRate` run. Each finds its rows in an index of `cnb_rate`, the
-/// key `(declared_on, currency)` or the index `(currency, declared_on)`, so it costs the same with one year of rates
-/// stored and with ten.
+/// The statements `cnbRate`, `latestCNBRate`, `usdRateRows` and `meanCNBRate` run. Each finds its rows in an index of
+/// `cnb_rate`, the key `(declared_on, currency)` or the index `(currency, declared_on)`, so it costs the same with one
+/// year of rates stored and with ten.
 nonisolated enum CNBRateQueries {
     /// The rate of a currency declared on a day. Arguments: the day, the currency.
     static let rate = "SELECT declared_on, currency, amount, rate FROM cnb_rate WHERE declared_on = ? AND currency = ?"
@@ -14,6 +14,17 @@ nonisolated enum CNBRateQueries {
     static let latestRate = """
         SELECT declared_on, currency, amount, rate FROM cnb_rate
         WHERE currency = ? AND declared_on <= ? ORDER BY declared_on DESC LIMIT 1
+        """
+
+    /// The rates of a currency declared between two days, both included, oldest first, and, when its newest rate on or
+    /// before the second day is older than the first, from that rate on. Arguments: the currency, the first day, the
+    /// currency, the second day, the first day, the second day.
+    static let ratesOfStretch = """
+        SELECT declared_on, currency, amount, rate FROM cnb_rate
+        WHERE currency = ? AND declared_on >= min(
+            ?, ifnull((SELECT max(declared_on) FROM cnb_rate WHERE currency = ? AND declared_on <= ?), ?)
+        ) AND declared_on <= ?
+        ORDER BY declared_on
         """
 
     /// The rates of a currency declared between two days, both included, with the amounts they are for. Arguments:
@@ -261,6 +272,22 @@ extension Database {
                 anyRowOnNextBusinessDay: anyRowOnNextBusinessDay,
                 latestRowOnOrBeforeDay: latestRowOnOrBeforeDay
             )
+        }
+    }
+
+    /// The dollar rows that tell the rate of every day from `first` through `last` as `cnbRate(_:on:)` tells it,
+    /// oldest first. They reach back to the business day before the one whose rate is valid on `first`, forward to the
+    /// business day after `last`, and, when the newest dollar rate is older than all of that, back to it, so that it
+    /// can stand in for the days after it.
+    func usdRateRows(from first: CivilDate, through last: CivilDate) throws -> [CNBRateRow] {
+        let expectedDay = CzechCalendar.rateDeclarationDay(for: first)
+        let earliest = CzechCalendar.previousBusinessDay(onOrBefore: expectedDay.adding(days: -1))
+        let latest = CzechCalendar.nextBusinessDay(onOrAfter: last.adding(days: 1))
+        return try read { connection in
+            try connection.query(
+                CNBRateQueries.ratesOfStretch,
+                [.currency(.usd), .day(earliest), .currency(.usd), .day(latest), .day(earliest), .day(latest)]
+            ).map { try CNBRateRow(row: $0) }
         }
     }
 

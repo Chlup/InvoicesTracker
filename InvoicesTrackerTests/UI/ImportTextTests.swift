@@ -52,6 +52,28 @@ struct ImportTextTests {
         #expect(ImportText.lists(of: ImportSummary(keptItems: ["x"])).isEmpty)
     }
 
+    @Test func theInvoicesWhoseDollarsChangedAreListedAfterTheOverwrittenOnes() {
+        var summary = self.summary
+        summary.usdItems = [
+            "20260902 — už nemá platbu, ze Zůstatku v USD zmizela",
+            "20260903 — má nižší částku, směny na Kč se zmenšily",
+        ]
+
+        let lists = ImportText.lists(of: summary)
+
+        #expect(
+            lists.map(\.title) == [
+                "Přepsané (2)", "Zůstatek v USD (2)", "Ke kontrole (2)", "Nepřidáno (1)", "Upozornění (1)",
+            ])
+        #expect(
+            lists[1]
+                == ImportList(
+                    title: "Zůstatek v USD (2)",
+                    note: "Import změnil platbu nebo částku těchto faktur, a proto i zůstatek v dolarech nebo zapsané"
+                        + " směny.",
+                    items: summary.usdItems))
+    }
+
     @Test func anInvoiceCancelledInFakturoidCountsAmongTheOverwrittenOnesInTheHeadlineAndTheList() throws {
         let made = ImportPlanner.plan(
             sources: ImportSources(rows: try fakturoidFixtureRows(), isdocs: []), existingInvoices: [], clients: [],
@@ -81,6 +103,7 @@ struct ImportTextTests {
         #expect(summary.added == 3 && summary.updated == 1 && summary.keptChangedInApp == 2)
         #expect(summary.keptItems == ["2 — y"] && summary.reviewItems == ["1 — x"])
         #expect(summary.overwrittenItems.isEmpty && summary.notes.isEmpty && summary.newestYear == nil)
+        #expect(summary.usdItems.isEmpty)
         #expect(ImportText.counts(of: summary) == "nové 3, přepsané 1, beze změny 2, přeskočené 1")
     }
 

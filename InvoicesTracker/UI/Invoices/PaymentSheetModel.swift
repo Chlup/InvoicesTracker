@@ -89,6 +89,11 @@ final class PaymentSheetModel {
     /// the line names; or no rate is there.
     private(set) var notice: String?
 
+    /// What saving the payment would do to the dollars of the invoice, as `UsdBalanceCheck` does it, or nil when it
+    /// would take nothing from them: with the amount from the bank chosen, what leaves the balance and the recorded
+    /// conversions; otherwise, for a later day, the conversions that would come before the money.
+    private(set) var usdNotice: String?
+
     /// What is wrong with the amount typed, or nil.
     private(set) var bankCZKError: String?
 
@@ -350,6 +355,7 @@ final class PaymentSheetModel {
             bankPayment = nil
             standIn = nil
             notice = "Příjem se nepodařilo přepočítat."
+            usdNotice = nil
             bankCZKError = nil
             effect = nil
             previewInputs = nil
@@ -363,6 +369,7 @@ final class PaymentSheetModel {
         method = worked.method
         standIn = worked.standIn
         notice = worked.notice
+        usdNotice = worked.usdNotice
         bankCZKError = worked.bankCZKError
         effect = worked.effect
         previewInputs = inputs
@@ -395,6 +402,7 @@ final class PaymentSheetModel {
         /// lacks, for a payment by the method of the year that is worked out afresh.
         var rateYears: [Int] = []
         var notice: String?
+        var usdNotice: String?
         var bankCZKError: String?
         var effect: ReceiptEffect?
     }
@@ -532,6 +540,8 @@ final class PaymentSheetModel {
             }
         }
 
+        worked.usdNotice = try await usdNotice(for: inputs, in: database)
+
         if let payment = worked.preview, invoice.status == .issued {
             let receipt = Receipt(
                 day: day, czkNetHalere: payment.czkNetHalere, czkVatHalere: payment.czkVatHalere,
@@ -544,6 +554,22 @@ final class PaymentSheetModel {
             }
         }
         return worked
+    }
+
+    /// What `usdNotice` says for `inputs`. The amount from the bank is said as soon as it is chosen, before an amount
+    /// is typed, and whatever the day. Nothing is said of a day that cannot be saved (`dateError`), and nothing is read
+    /// for an invoice that cannot hold dollars.
+    private func usdNotice(for inputs: Inputs, in database: Database) async throws -> String? {
+        guard invoice.canHoldUSD,
+            let holding = try await database.usdHolding(ofInvoice: invoice.id, today: app.today)
+        else {
+            return nil
+        }
+        if inputs.useBankCZK {
+            return UsdFlagBuilder.lossLine(of: holding)
+        }
+        guard dateError == nil else { return nil }
+        return UsdFlagBuilder.dayNote(of: holding, paidOn: inputs.date)
     }
 
     // MARK: Saving

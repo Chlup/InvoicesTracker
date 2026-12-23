@@ -156,7 +156,9 @@ struct InvoicesScreen: View {
                 issue: { issue(detail.invoiceID) },
                 edit: { app.editorRequest = .edit(detail.invoiceID) },
                 showPDF: { showPDF(of: detail.invoiceID) },
-                delete: { askToDelete(detail.invoiceID) })
+                delete: { askToDelete(detail.invoiceID) },
+                setKeptInUSD: { kept in setKeptInUSD(kept) },
+                showUsdBalance: { app.showUsdBalance() })
         }
     }
 
@@ -190,6 +192,13 @@ struct InvoicesScreen: View {
                 AppModel.log("Making the PDF of an invoice", failedWith: error)
                 model.actionFailure = "PDF faktury se nepodařilo připravit."
             }
+        }
+    }
+
+    /// Saves what the box "Zůstává v USD" of the open invoice was pressed to.
+    private func setKeptInUSD(_ kept: Bool) {
+        Task {
+            await model.setKeptInUSD(kept)
         }
     }
 
