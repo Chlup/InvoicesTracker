@@ -945,7 +945,9 @@ struct HoursWindowTests {
         }
     }
 
-    /// At midnight the selected today moves on without a click, while the field still has the focus.
+    /// At midnight the selected today moves on without a click, while the field still has the focus. SwiftUI may draw
+    /// the field for the new day before it hands anything back, so this also passes without the identity of the field
+    /// and the refusal of its binding.
     @Test func whatIsTypedStaysWithItsDayOverMidnight() async throws {
         try await whileTypingAlone {
             try await EditorFixture.with { f in
@@ -1054,6 +1056,135 @@ struct HoursWindowTests {
         }
     }
 
+    /// The calendar beside the right column is nowhere narrower than here, with the sidebar widened as far as that
+    /// takes, so a cell has the least room: every line of every day, also the widest the data allow, fits it at full
+    /// size. The width a cell would take by itself is that of its widest line.
+    @Test func everyLineOfADayFitsTheNarrowestCalendar() async throws {
+        try await EditorFixture.with { f in
+            // The 17th, today, and the 25th are of a weekend; the 28th is a holiday.
+            try await f.database.saveWork(
+                pay: [],
+                days: [("13", 2), ("17", 24), ("21", 16), ("25", 24), ("28", -8)].map {
+                    WorkDayChange(day: civilDate("2026-10-\($0.0)"), hours: $0.1)
+                }, months: [])
+            await f.app.didWrite()
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                let model = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    let minimum = HoursScreenMetrics.calendarMinimumWidth
+                    @MainActor func calendar() -> CGRect? {
+                        frameOfCard(labelled: "Kalendář měsíce", in: window)
+                    }
+                    try await waitUntil { calendar() != nil }
+                    let frameView = try #require(window.contentView?.superview)
+                    let splitView = try #require(
+                        splitViews(in: frameView).first { $0.delegate is NSSplitViewController })
+                    // The sidebar that leaves the page room for that calendar, the column and the space around them.
+                    let around = DesignMetrics.cardSpacing + DetailPanelMetrics.width + 40
+                    let sidebar = try #require(window.contentView).frame.width - minimum - around
+                    @MainActor func isBeside() -> Bool {
+                        guard let calendar = calendar(),
+                            let list = frameOfCard(labelled: "Zapsané odchylky", in: window)
+                        else {
+                            return false
+                        }
+                        return list.minX > calendar.maxX
+                    }
+                    // The divider is set past that and taken back until the column is beside the calendar.
+                    var position = sidebar + 12
+                    repeat {
+                        position -= 1
+                        splitView.setPosition(position, ofDividerAt: 0)
+                        try await layOut(window)
+                    } while !isBeside() && position > sidebar - 24
+                    let narrowest = try #require(calendar()).width
+                    #expect(isBeside())
+                    #expect(narrowest >= minimum && narrowest < minimum + 1.5, "\(narrowest)")
+
+                    let days = try #require(model.data?.calendar.days)
+                    let first = try #require(
+                        accessibilityButton(labelled: days[0].accessibilityLabel, in: window)?.accessibilityFrame?())
+                    for day in days {
+                        let cell = MonthDayCell(cell: day) {}.fixedSize(horizontal: true, vertical: false)
+                        let needed = NSHostingView(rootView: cell).fittingSize.width
+                        #expect(needed <= first.width, "\(day.number) \(day.hours ?? "")")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A way to leave the field of a day while it has the focus.
+    enum LeavingTheField: CaseIterable {
+        case tab
+        case closeButton
+        case sameDay
+        case rowOfTheList
+        case quickChoice
+        case anotherScreen
+    }
+
+    /// The model would save by itself only long after the test is over, so what is stored was saved by the leaving.
+    @Test(arguments: LeavingTheField.allCases)
+    func leavingTheFieldOfADayStoresWhatIsTypedForIt(by way: LeavingTheField) async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                try await f.database.saveWork(
+                    pay: [], days: [WorkDayChange(day: civilDate("2026-10-01"), hours: 2)], months: [])
+                await f.app.didWrite()
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    model.selectDay(civilDate("2026-10-07"))
+                    try await layOut(window)
+                    try await withAccessibilityElements {
+                        let label = Self.workingDayField
+                        try await waitUntil { hourField(labelled: label, in: window) != nil }
+                        let field = try #require(hourField(labelled: label, in: window))
+                        try type("3", into: field, in: window)
+                        try await layOut(window)
+                        #expect(field.currentEditor() != nil)
+
+                        switch way {
+                        case .tab:
+                            let editor = try #require(field.currentEditor() as? NSTextView)
+                            editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                        case .closeButton:
+                            try await click(on: accessibilityButton(labelled: "Zavřít detail", in: window), in: window)
+                        case .sameDay:
+                            let day = "středa 7.\u{00A0}října, odpracováno 11\u{00A0}h, přesčas 3\u{00A0}h"
+                            try await click(on: accessibilityButton(labelled: day, in: window), in: window)
+                        case .rowOfTheList:
+                            let row = accessibilityElement(labelStartingWith: "čt 1.", in: window)
+                            try await click(on: row, in: window)
+                        case .quickChoice:
+                            try await click(on: accessibilityButton(labelled: "Volno", in: window), in: window)
+                            try await layOut(window)
+                            #expect(window.makeFirstResponder(nil))
+                        case .anotherScreen:
+                            f.app.screen = .overview
+                            try await waitUntil { window.title == "Přehled" }
+                        }
+
+                        try await layOut(window)
+                        try await waitUntil { !model.hasUnsavedInput }
+                        switch way {
+                        case .closeButton, .sameDay:
+                            #expect(model.data?.day == nil)
+                        case .rowOfTheList:
+                            #expect(model.data?.day?.day == civilDate("2026-10-01"))
+                        case .tab, .quickChoice, .anotherScreen:
+                            #expect(model.data?.day?.day == civilDate("2026-10-07"))
+                        }
+                        #expect(try await storedDay(f, "2026-10-07") == (way == .quickChoice ? -8 : 3))
+                        #expect(try await storedDay(f, "2026-10-01") == 2)
+                        #expect(try await f.database.integer("SELECT count(*) FROM work_day") == 2)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Helpers
 
     private static let workingDayField = "Přesčas (+) nebo neodpracováno (\u{2212})"
@@ -1120,6 +1251,12 @@ struct HoursWindowTests {
             window.sendEvent(event)
             try await Task.sleep(for: .milliseconds(60))
         }
+    }
+
+    /// Clicks the middle of `element`, which VoiceOver reads in `window`.
+    private func click(on element: AnyObject?, in window: NSWindow) async throws {
+        let frame = try #require(element?.accessibilityFrame?(), "No element to click")
+        try await click(at: window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: window)
     }
 
     /// Types `text` after what `field`, which has the focus, holds.

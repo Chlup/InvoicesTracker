@@ -15,20 +15,18 @@ private nonisolated enum MonthCalendarMetrics {
     static let headingGap: CGFloat = 14
 
     /// The space over, beside and under the content of a cell. Beside it is narrow, as the hours and the deviation of a
-    /// day stand on one line also where the calendar is at its narrowest.
+    /// day stand on one line at full size also where the calendar is at its narrowest
+    /// (`HoursScreenMetrics.calendarMinimumWidth`).
     static let cellTop: CGFloat = 7
-    static let cellSide: CGFloat = 7
+    static let cellSide: CGFloat = 4
     static let cellBottom: CGFloat = 8
 
     /// The least space between the two parts of a line of a cell.
     static let cellGap: CGFloat = 2
 
     /// The space beside and over the text of a deviation in its capsule.
-    static let deviationSide: CGFloat = 5
+    static let deviationSide: CGFloat = 4
     static let deviationTop: CGFloat = 1
-
-    /// How far the text of a cell is scaled down before it is cut, where its line is narrower than it.
-    static let minimumTextScale: CGFloat = 0.65
 
     /// The least height of the line of the hours, that of a pill.
     static let hoursLineHeight: CGFloat = 20
@@ -67,7 +65,7 @@ struct MonthCalendar: View {
                 ForEach(weeks.indices, id: \.self) { index in
                     week(weeks[index]) { cell in
                         if let cell {
-                            DayButton(cell: cell) { select(cell.day) }
+                            MonthDayCell(cell: cell) { select(cell.day) }
                         } else {
                             Color.clear
                                 .frame(height: MonthCalendarMetrics.cellHeight)
@@ -103,8 +101,9 @@ struct MonthCalendar: View {
     }
 }
 
-/// The cell of one day of the calendar, a button.
-private struct DayButton: View {
+/// The cell of one day of the calendar, a button. Its two lines are never scaled: the calendar is not narrower than
+/// they take (`HoursScreenMetrics.calendarMinimumWidth`).
+struct MonthDayCell: View {
     let cell: HoursData.DayCell
     let action: () -> Void
 
@@ -143,7 +142,6 @@ private struct DayButton: View {
                 .frame(minHeight: MonthCalendarMetrics.hoursLineHeight)
             }
             .lineLimit(1)
-            .minimumScaleFactor(MonthCalendarMetrics.minimumTextScale)
             .monospacedDigit()
             .padding(.top, MonthCalendarMetrics.cellTop)
             .padding(.horizontal, MonthCalendarMetrics.cellSide)

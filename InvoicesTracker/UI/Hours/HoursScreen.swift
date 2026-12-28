@@ -1,21 +1,22 @@
 import SwiftUI
 
 /// The sizes of the page of Hodiny that its parts do not set themselves, in points.
-private nonisolated enum HoursScreenMetrics {
+nonisolated enum HoursScreenMetrics {
     /// The space above the line that says the screen could not be loaded, as the other screens set it.
     static let failureTop: CGFloat = 40
 
     /// The space between the row of months and the link back to the current month.
     static let monthRowSpacing: CGFloat = 12
 
-    /// The least width of the calendar beside which the detail of the day and the list of deviations stand.
-    static let calendarMinimumWidth: CGFloat = 540
+    /// The least width of the calendar beside which the detail of the day and the list of deviations stand: the least
+    /// at which every line of a day fits its cell at full size.
+    static let calendarMinimumWidth: CGFloat = 560
 }
 
 /// Hodiny: how many hours of a month to bill and what they come to. From the top: the row of the months of the shown
 /// year, with the link back to the current month while another one is shown, the result card (`HoursResultCard`), the
 /// calendar of the month (`MonthCalendar`) with the detail of the open day (`HoursDayPanel`) and the list of deviations
-/// (`HoursDeviationList`) in a column beside it, or under it where the calendar would be narrower than 540 points, and
+/// (`HoursDeviationList`) in a column beside it, or under it where the calendar would be narrower than 560 points, and
 /// the note on how the hours are counted.
 /// The title and the line under it are the shell's. The texts are the builder's (`HoursBuilder`) and `HoursText`'s; a
 /// load that fails shows its line in place of the page under the row of months, so that another month can be chosen.

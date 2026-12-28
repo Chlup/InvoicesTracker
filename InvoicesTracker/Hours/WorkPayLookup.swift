@@ -14,6 +14,7 @@ nonisolated struct WorkPayOption: Hashable, Sendable, Identifiable {
     /// The template the invoice starts from, or nil for the client without one.
     var template: InvoiceTemplate?
 
+    /// The template of the entry, or the client of an entry without one, by which the menu tells and chooses it.
     var id: ID {
         template.map { ID.template($0.id) } ?? ID.client(client.id)
     }

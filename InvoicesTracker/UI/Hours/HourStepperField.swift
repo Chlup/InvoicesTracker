@@ -128,8 +128,8 @@ struct HourStepperField: View {
 }
 
 extension HoursModel {
-    /// The text of a field of Hodiny, which shows the month or the day it was drawn for. `current` reads the text of the
-    /// field from the data of the screen, and gives nil once the screen no longer shows that month or day.
+    /// The text of a field of Hodiny, which shows the month or the day it was drawn for. `current` reads the text of
+    /// the field from the data of the screen, and gives nil once the screen no longer shows that month or day.
     ///
     /// The field is asked for its text also before it is drawn again after a key, as when Return comes right after the
     /// key, so the text is read from the data of now; `drawn`, the text it was drawn with, stands in only once another

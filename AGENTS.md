@@ -86,8 +86,9 @@ The code is layered, bottom to top:
   working day is Monday to Friday and has 8 h, public holidays included, and a day holds 0 to 24 h. To bill are the
   regular hours of the month with the deviations of its days and its further hours (0 to 999). `WorkPayLookup` finds
   the template and rate of a month, `MonthInvoice` what the invoices with a DUZP in the month say about its hours
-  (`HourLines` tells which units mean hours), and `HoursPrefill` is what the editor takes. Hodiny changes nothing in
-  the taxes, Odhad odvodů, Rozpočet or Přehled, never saves or issues an invoice by itself and downloads no rates.
+  (`HourLines` tells which units mean hours), and `HoursPrefill` is what the editor takes. The hours and rates entered
+  in Hodiny change nothing in the taxes, Odhad odvodů, Rozpočet or Přehled; its rate capsule sets how the year
+  converts, as on every screen. Hodiny never saves or issues an invoice by itself and downloads no rates.
 - **UsdBalance** (`UsdBalance/`), pure. The dollars kept from paid invoices: `UsdLedger`, with its holdings and the
   conversions, which take from the oldest payments first; `UsdRates`, the ČNB rate of a day, with the newest one
   standing in for the days after it; `UsdValuation`, the rate the income of a payment is counted by, which the dollars
@@ -148,10 +149,11 @@ The code is layered, bottom to top:
     which are not stored and leave the year of the app alone, follows the current month until another one is picked,
     and saves what is typed a moment after the last key, on leaving the field, the day or the screen, and before a
     quit. Other data gets a new model.
-  - The buttons of the invoice of Hodiny open the editor with the hours (`EditorRequest` with a `HoursPrefill`,
-    `startNewInvoice`, `fillDraft`). A new invoice takes the template or the client, the hours, the rate and DUZP on
-    the last day of the month. A draft gets the hours and the rate into its first line in hours and counts as changed.
-    The rate is written only into an invoice in the currency it was entered in.
+  - The buttons of Hodiny that create or fill an invoice open the editor with the hours (`EditorRequest` with a
+    `HoursPrefill`, `startNewInvoice`, `fillDraft`); "Otevřít fakturu" and "Otevřít koncept" only open the invoice. A
+    new invoice takes the template or the client, the hours, the rate and DUZP on the last day of the month. A draft
+    gets the hours and the rate into its first line in hours, and counts as changed unless it already has those hours
+    and that rate. The rate is written only into an invoice in the currency it was entered in.
   - `AppModel.setFXMethod(_:year:keepingLaterYears:)` chooses how a year converts its income. A year without settings
     of its own takes the choices of an earlier one; `keepingLaterYears` stores the next year's settings with the
     choice, so that only `year` changes.
@@ -232,7 +234,7 @@ user before building.
   templates, the field of the rate and the buttons of the invoice, and under a hairline three tiles and the field
   "Další hodiny"; the calendar of the month (`MonthCalendar`), with the detail of the open day (`HoursDayPanel`) and the
   list of deviations (`HoursDeviationList`) in a column 340 wide beside it, or under it where the calendar would be
-  narrower than 540 points; and a note. Its texts are those of `HoursBuilder` and `HoursText`. Like Zůstatek v USD it
+  narrower than 560 points; and a note. Its texts are those of `HoursBuilder` and `HoursText`. Like Zůstatek v USD it
   has its own year menu in the toolbar, and its rate capsule follows that year. It has no notice of a preliminary
   uniform rate, as its only converted amount is marked "≈".
 
@@ -311,10 +313,11 @@ user before building.
   - month calendar: seven columns of one width, a button for each day, 68 high with the panel radius and 6 apart; a
     working day has a line around it, a day of a weekend the inset ground and the open day the accent tint with a
     2-point accent frame. The deviation stands in a capsule narrower than a pill, so that it fits beside the hours
-    (`MonthCalendar`);
+    (`MonthCalendar`, in `UI/Hours/`);
   - hour stepper: a field of whole hours with its text centred, the unit "h" and a round − and + beside it, 28 high in
     a card and 32 in the detail of a day. A click anywhere in the box of the field focuses it. A field belongs to one
-    month or day, and `HoursModel.fieldText(_:current:type:)` reads and writes its text (`HourStepperField`);
+    month or day, and `HoursModel.fieldText(_:current:type:)` reads and writes its text (`HourStepperField`, in
+    `UI/Hours/`);
   - pill (`PillTone.neutral` is the plain grey one);
   - note (`Note`, with the tones `.info`, `.attention`, `.success` and `.error`);
   - preliminary-rate notice: one orange line under the banner of the screens a computed uniform rate affects

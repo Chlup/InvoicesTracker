@@ -165,7 +165,8 @@ struct HoursResultCard: View {
             caption(HoursText.rateLabel)
             HStack(spacing: HoursResultMetrics.unitGap) {
                 FormTextField(
-                    HoursText.rateLabel, text: fieldText(data.pay.rateText, current: { $0.pay.rateText }, type: model.typeRate),
+                    HoursText.rateLabel,
+                    text: fieldText(data.pay.rateText, current: { $0.pay.rateText }, type: model.typeRate),
                     prompt: HoursText.ratePlaceholder, trailing: true
                 )
                 .font(Typography.bodySemibold)
