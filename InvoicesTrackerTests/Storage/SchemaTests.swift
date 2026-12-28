@@ -16,10 +16,13 @@ struct SchemaTests {
     /// The tables of the dollars still held and of their conversions, which v6 adds.
     private static let usdTables = ["usd_kept", "usd_conversion", "usd_conversion_part"]
 
+    /// The tables of the hours of the days and of the hourly rate of the months, which v7 adds.
+    private static let workTables = ["work_day", "work_pay"]
+
     /// Every table of the schema: those of v1, the family, which v2 adds, the months of the expected invoices that
-    /// the person changed, which v3 adds, and those of the dollars.
+    /// the person changed, which v3 adds, those of the dollars and those of the hours.
     private static let expectedTables =
-        versionOneTables + ["child", "child_year", "expected_invoice_month"] + usdTables
+        versionOneTables + ["child", "child_year", "expected_invoice_month"] + usdTables + workTables
 
     /// Whether this SQLCipher build has FTS5 with the trigram tokenizer, found out on a throwaway database.
     private static func buildSupportsTrigram() -> Bool {
@@ -123,7 +126,7 @@ struct SchemaTests {
         defer { removeTemporaryDirectory(directory) }
 
         #expect(try await database.schemaVersion() == Schema.latestVersion)
-        #expect(Schema.latestVersion == 6)
+        #expect(Schema.latestVersion == 7)
         let names = try await tableNames(in: database)
         for table in Self.expectedTables {
             #expect(names.contains(table), "table \(table)")
@@ -493,6 +496,42 @@ struct SchemaTests {
         let after = try await database.read { try Self.rows(of: columns, in: $0) }
         #expect(after == before)
         for table in Self.usdTables {
+            #expect(try await database.integer("SELECT count(*) FROM \(table)") == 0, "\(table)")
+        }
+        await database.close()
+    }
+
+    // MARK: Version 7
+
+    @Test func version7AddsTheEmptyTablesOfTheHoursAndKeepsEveryRow() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let fileURL = directory.appending(path: "version6.sqlite")
+        let key = randomKey()
+        let old = try SQLiteConnection(path: fileURL.path(percentEncoded: false), key: key)
+        try Migrator.migrate(old, searchIndex: .plain, upTo: 6)
+        try old.transaction {
+            try SchemaRows.client(old, id: 1)
+            try SchemaRows.template(old, id: 2, clientID: 1)
+            try SchemaRows.invoice(old, id: 3, digits: "20260901", clientID: 1)
+            try SchemaRows.invoiceItem(old, invoiceID: 3)
+            try SchemaRows.payment(old, invoiceID: 3)
+            try SchemaRows.paidInDollars(old, invoiceID: 3)
+            try SchemaRows.usdKept(old, invoiceID: 3)
+            try old.run("INSERT INTO invoice_search(rowid, doc) VALUES (3, 'alfa systems')")
+            try SchemaRows.yearSettings(old, year: 2026)
+        }
+        let columns = try Self.columnsOfEveryTable(in: old)
+        let before = try Self.rows(of: columns, in: old)
+        old.close()
+        #expect(Self.workTables.allSatisfy { columns[$0] == nil })
+
+        let database = try Database(fileURL: fileURL, key: key)
+
+        #expect(try await database.schemaVersion() == Schema.latestVersion)
+        let after = try await database.read { try Self.rows(of: columns, in: $0) }
+        #expect(after == before)
+        for table in Self.workTables {
             #expect(try await database.integer("SELECT count(*) FROM \(table)") == 0, "\(table)")
         }
         await database.close()

@@ -79,6 +79,9 @@ nonisolated enum InvoiceQueries {
     /// The invoices with a payment dated between two days, both included. Arguments: the first day, the last day.
     static let paidBetween = "payment.date BETWEEN ? AND ?"
 
+    /// The invoices with a DUZP between two days, both included. Arguments: the first day, the last day.
+    static let taxableBetween = "invoice.duzp BETWEEN ? AND ?"
+
     /// The invoices with a payment that waits for its rate. It looks at all years. No arguments.
     static let provisional = "payment.provisional = 1"
 
@@ -470,15 +473,35 @@ extension Database {
         }
     }
 
+    /// The ČNB rate of `currency` for `day`, a day that is not after today, or nil when the stored rates cannot tell
+    /// it. It is the rate valid on the day by the rule of `cnbRate`. When the day is after the newest stored
+    /// declaration (today before the ČNB publishes, or a historical day whose declaration is not stored yet), it is the
+    /// latest rate declared before the day instead, marked provisional; there is none when the currency has no earlier
+    /// rate at all. A rate that is missing for an older day stays missing.
+    func dayRate(_ currency: CurrencyCode, on day: CivilDate) throws -> (rate: ExchangeRate, isProvisional: Bool)? {
+        switch try cnbRate(currency, on: day) {
+        case .declared(let rate, _):
+            return (rate, false)
+        case .notYetAvailable:
+            guard let newest = try newestCNBDeclaration(), day > newest,
+                let latest = try latestCNBRate(currency, onOrBefore: day)
+            else {
+                return nil
+            }
+            return (latest.rate, true)
+        case .notPublished:
+            return nil
+        }
+    }
+
     /// Sets `issueDayRate` and `issueDayRateIsProvisional` of each row of `rows` that is in a foreign currency, by the
-    /// rule `chartRows(fromYear:throughYear:today:)` describes. A row in crowns needs no rate and stays as it is. This
-    /// is the one place of that rule, so every read of chart rows agrees with the others.
+    /// rule `chartRows(fromYear:throughYear:today:)` describes. A row in crowns needs no rate and stays as it is. A day
+    /// of issue that has come is decided by `dayRate(_:on:)`, so every read of chart rows agrees with the others and
+    /// with the other users of that rule.
     private func addIssueDayRates(to rows: inout [InvoiceChartRow], today: CivilDate) throws {
         // Many invoices are issued on the same day, so each rate is looked up once.
-        var lookups: [RateKey: RateLookupResult] = [:]
+        var lookups: [RateKey: (rate: ExchangeRate, isProvisional: Bool)?] = [:]
         var futureRates: [CurrencyCode: ExchangeRate?] = [:]
-        var newestDeclaration: CivilDate?
-        var newestDeclarationRead = false
         for index in rows.indices where !rows[index].currency.isCZK {
             let key = RateKey(currency: rows[index].currency, day: rows[index].issueDate)
             if key.day > today {
@@ -493,30 +516,16 @@ extension Database {
                 rows[index].issueDayRateIsProvisional = rate != nil
                 continue
             }
-            let lookup: RateLookupResult
+            let found: (rate: ExchangeRate, isProvisional: Bool)?
             if let known = lookups[key] {
-                lookup = known
+                found = known
             } else {
-                lookup = try cnbRate(key.currency, on: key.day)
-                lookups[key] = lookup
+                found = try dayRate(key.currency, on: key.day)
+                lookups.updateValue(found, forKey: key)
             }
-            switch lookup {
-            case .declared(let rate, _):
-                rows[index].issueDayRate = rate
-            case .notYetAvailable:
-                if !newestDeclarationRead {
-                    newestDeclaration = try newestCNBDeclaration()
-                    newestDeclarationRead = true
-                }
-                guard let newest = newestDeclaration, key.day > newest,
-                    let latest = try latestCNBRate(key.currency, onOrBefore: key.day)
-                else {
-                    break
-                }
-                rows[index].issueDayRate = latest.rate
-                rows[index].issueDayRateIsProvisional = true
-            case .notPublished:
-                break
+            if let found {
+                rows[index].issueDayRate = found.rate
+                rows[index].issueDayRateIsProvisional = found.isProvisional
             }
         }
     }

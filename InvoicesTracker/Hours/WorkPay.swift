@@ -1,0 +1,41 @@
+import Foundation
+
+/// The template (or the client without one) and the hourly rate that hold from `month` until the next row.
+nonisolated struct WorkPay: Hashable, Sendable {
+    /// The first month the row holds in.
+    var month: YearMonth
+
+    /// The client the hours are billed to.
+    var clientID: Int64
+
+    /// The template the invoice starts from, or nil for the client without one, also after the template was deleted.
+    var templateID: Int64?
+
+    /// The currency the rate was entered in.
+    var currency: CurrencyCode
+
+    /// The price of an hour in minor units of `currency`, above zero. Nil when the person emptied the field.
+    var rateMinor: Int64?
+}
+
+/// A new deviation of a day.
+nonisolated struct WorkDayChange: Hashable, Sendable {
+    /// The day that changes.
+    var day: CivilDate
+
+    /// The hours the day differs from its regular ones (`WorkHours.deviationRange(on:)`). Zero removes the deviation.
+    var hours: Int
+
+    /// The pay of the day's month as the person sees it. It is stored with a deviation that is not zero when no row of
+    /// pay is in that month or before it, so that a later change of a template does not change the month.
+    var fixing: WorkPay?
+}
+
+/// What the hours and the rate refuse to store.
+nonisolated enum WorkHoursError: Error, Equatable {
+    /// A deviation would give a day less than 0 or more than 24 hours.
+    case hoursOutOfRange
+
+    /// A rate of an hour is not above zero.
+    case rateNotPositive
+}
