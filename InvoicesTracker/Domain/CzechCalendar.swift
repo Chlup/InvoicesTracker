@@ -9,10 +9,19 @@ nonisolated enum CzechCalendar {
     /// Europe/Prague: the zone the ČNB publishes in and Czech deadlines are counted in.
     static let prague = TimeZone(identifier: "Europe/Prague")!
 
-    /// The holidays with a fixed date, as month and day: 1 Jan, 1 May, 8 May, 5 Jul, 6 Jul, 28 Sep, 28 Oct, 17 Nov and
-    /// 24, 25 and 26 Dec.
-    private static let fixedHolidays: [(month: Int, day: Int)] = [
-        (1, 1), (5, 1), (5, 8), (7, 5), (7, 6), (9, 28), (10, 28), (11, 17), (12, 24), (12, 25), (12, 26),
+    /// The holidays with a fixed date, as month, day and Czech name.
+    private static let fixedHolidays: [(month: Int, day: Int, name: String)] = [
+        (1, 1, "Nový rok"),
+        (5, 1, "Svátek práce"),
+        (5, 8, "Den vítězství"),
+        (7, 5, "Cyril a Metoděj"),
+        (7, 6, "Jan Hus"),
+        (9, 28, "Den české státnosti"),
+        (10, 28, "Vznik Československa"),
+        (11, 17, "Den boje za svobodu a demokracii"),
+        (12, 24, "Štědrý den"),
+        (12, 25, "1. svátek vánoční"),
+        (12, 26, "2. svátek vánoční"),
     ]
 
     /// A Gregorian calendar set to Prague time, which turns a wall-clock time into an instant.
@@ -50,15 +59,27 @@ nonisolated enum CzechCalendar {
     /// Good Friday has been a holiday since 2016 (zákon č. 359/2015 Sb. added it to § 2). The app only handles 2016 and
     /// later, so the set does not switch on the year.
     static func publicHolidays(year: Int) -> Set<CivilDate> {
-        let easter = easterSunday(year: year)
-        let goodFridayAndEasterMonday = [easter.adding(days: -2), easter.adding(days: 1)]
-        let fixed = fixedHolidays.map { civilDate(year: year, month: $0.month, day: $0.day) }
-        return Set(goodFridayAndEasterMonday + fixed)
+        Set(namedHolidays(year: year).map(\.day))
     }
 
     /// Whether `d` is one of the public holidays of its year, whatever the day of the week.
     static func isPublicHoliday(_ d: CivilDate) -> Bool {
         publicHolidays(year: d.year).contains(d)
+    }
+
+    /// The Czech name of the public holiday on `d`, or nil when `d` is not one.
+    static func holidayName(_ d: CivilDate) -> String? {
+        namedHolidays(year: d.year).first { $0.day == d }?.name
+    }
+
+    /// The public holidays of `year` with their names: the two that move with Easter and the fixed ones.
+    private static func namedHolidays(year: Int) -> [(day: CivilDate, name: String)] {
+        let easter = easterSunday(year: year)
+        let moving = [
+            (day: easter.adding(days: -2), name: "Velký pátek"),
+            (day: easter.adding(days: 1), name: "Velikonoční pondělí"),
+        ]
+        return moving + fixedHolidays.map { (civilDate(year: year, month: $0.month, day: $0.day), $0.name) }
     }
 
     // MARK: Business days

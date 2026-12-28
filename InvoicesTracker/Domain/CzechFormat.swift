@@ -77,6 +77,17 @@ nonisolated enum CzechFormat {
         "červenec", "srpen", "září", "říjen", "listopad", "prosinec",
     ]
 
+    /// The months in the genitive, January first, as in a date written out: `1. října`.
+    static let monthGenitive = [
+        "ledna", "února", "března", "dubna", "května", "června",
+        "července", "srpna", "září", "října", "listopadu", "prosince",
+    ]
+
+    /// A month with its year: `říjen 2026`.
+    static func monthYear(_ m: YearMonth) -> String {
+        monthNames[m.month - 1] + " " + String(m.year)
+    }
+
     /// Three-letter month abbreviations, January first.
     static let monthShort = [
         "led", "úno", "bře", "dub", "kvě", "čvn",

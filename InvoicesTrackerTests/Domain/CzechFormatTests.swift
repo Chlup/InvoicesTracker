@@ -153,6 +153,15 @@ struct CzechFormatTests {
         ])
     }
 
+    @Test func theMonthsHaveTheirGenitives() {
+        #expect(CzechFormat.monthGenitive == [
+            "ledna", "února", "března", "dubna", "května", "června",
+            "července", "srpna", "září", "října", "listopadu", "prosince",
+        ])
+        #expect(CzechFormat.monthYear(YearMonth(year: 2026, month: 10)!) == "říjen 2026")
+        #expect(CzechFormat.monthYear(YearMonth(year: 2027, month: 1)!) == "leden 2027")
+    }
+
     @Test func monthShortNamesAreThreeLetterAbbreviations() {
         #expect(CzechFormat.monthShort == [
             "led", "úno", "bře", "dub", "kvě", "čvn",
