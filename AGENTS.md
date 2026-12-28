@@ -151,9 +151,11 @@ The code is layered, bottom to top:
     quit. Other data gets a new model.
   - The buttons of Hodiny that create or fill an invoice open the editor with the hours (`EditorRequest` with a
     `HoursPrefill`, `startNewInvoice`, `fillDraft`); "Otevřít fakturu" and "Otevřít koncept" only open the invoice. A
-    new invoice takes the template or the client, the hours, the rate and DUZP on the last day of the month. A draft
-    gets the hours and the rate into its first line in hours, and counts as changed unless it already has those hours
-    and that rate. The rate is written only into an invoice in the currency it was entered in.
+    new invoice can be started in every month that has hours to bill and a rate, also beside the invoices it already
+    has ("Vytvořit novou fakturu"). It takes the template or the client, all the hours of the month, also those that
+    are on another invoice, the rate and DUZP on the last day of the month. A draft gets the hours and the rate into
+    its first line in hours, and counts as changed unless it already has those hours and that rate. The rate is written
+    only into an invoice in the currency it was entered in.
   - `AppModel.setFXMethod(_:year:keepingLaterYears:)` chooses how a year converts its income. A year without settings
     of its own takes the choices of an earlier one; `keepingLaterYears` stores the next year's settings with the
     choice, so that only `year` changes.

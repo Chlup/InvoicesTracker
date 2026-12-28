@@ -290,10 +290,14 @@ struct HoursBuilderTests {
         #expect(action.prefill == Self.prefill)
     }
 
-    @Test func anIssuedInvoiceIsOpenedAndItsHoursCompared() {
+    /// The new invoice takes all the hours of the month, also those the issued one has.
+    @Test func anIssuedInvoiceIsOpenedWithItsHoursComparedOrLeftForANewOne() {
         let action = Self.action([Self.invoice("20261001", hours: ["172.5"])])
 
-        #expect(action.buttons == [Self.button(.open, "Otevřít fakturu")])
+        #expect(
+            action.buttons == [
+                Self.button(.open, "Otevřít fakturu"), Self.button(.createAnother, "Vytvořit novou fakturu"),
+            ])
         #expect(
             action.text
                 == "Na faktuře 20261001 je 172,5\u{00A0}h, to je o 5,5\u{00A0}h méně než tady.")
@@ -379,30 +383,41 @@ struct HoursBuilderTests {
         #expect(action.text == "Koncept 3 za tento měsíc má stejně hodin.")
     }
 
-    @Test func aDraftBesideAnIssuedInvoiceWithoutHoursOffersNoNewInvoice() {
+    @Test func aDraftBesideAnIssuedInvoiceWithoutHoursIsFilledOrLeftForANewInvoice() {
         let action = Self.action([
             Self.invoice("2", id: 8, hours: []), Self.invoice("3", id: 9, status: .draft),
         ])
 
-        #expect(action.buttons == [Self.button(.fillDraft, "Doplnit do konceptu", primary: true)])
+        #expect(
+            action.buttons == [
+                Self.button(.fillDraft, "Doplnit do konceptu", primary: true),
+                Self.button(.createAnother, "Vytvořit novou fakturu"),
+            ])
         #expect(action.invoiceID == 9)
     }
 
-    @Test func anInvoiceWithoutALineInHoursIsOnlyOpened() {
+    @Test func anInvoiceWithoutALineInHoursIsOpenedOrLeftForANewOne() {
         let action = Self.action([Self.invoice("4", hours: [])])
 
-        #expect(action.buttons == [Self.button(.open, "Otevřít fakturu")])
+        #expect(
+            action.buttons == [
+                Self.button(.open, "Otevřít fakturu"), Self.button(.createAnother, "Vytvořit novou fakturu"),
+            ])
         #expect(action.text == "Faktura 4 za tento měsíc nemá řádek s hodinami.")
+        #expect(action.prefill == Self.prefill)
         #expect(!action.textIsAttention)
         #expect(action.pill == nil)
         #expect(action.invoiceID == 5)
         #expect(action.invoiceIssueYear == 2026)
     }
 
-    @Test func aDraftWithoutALineInHoursIsOnlyOpened() {
+    @Test func aDraftWithoutALineInHoursIsOpenedOrLeftForANewInvoice() {
         let action = Self.action([Self.invoice("4", hours: [], status: .draft)])
 
-        #expect(action.buttons == [Self.button(.open, "Otevřít koncept")])
+        #expect(
+            action.buttons == [
+                Self.button(.open, "Otevřít koncept"), Self.button(.createAnother, "Vytvořit novou fakturu"),
+            ])
         #expect(action.text == "Koncept 4 za tento měsíc nemá řádek s hodinami.")
     }
 
@@ -430,6 +445,17 @@ struct HoursBuilderTests {
         // The hours are said before the rate.
         let neither = Self.action([], deviations: none, pay: [Self.pay("2026-10", rate: nil)])
         #expect(neither.text == "Není co fakturovat, měsíc má 0\u{00A0}h.")
+
+        let issued = Self.action([Self.invoice("1", hours: ["8"])], deviations: none)
+        #expect(
+            issued.buttons == [
+                Self.button(.open, "Otevřít fakturu"),
+                Self.button(.createAnother, "Vytvořit novou fakturu", enabled: false),
+            ])
+        #expect(
+            issued.text
+                == "Na faktuře 1 je 8\u{00A0}h, to je o 8\u{00A0}h víc než tady. "
+                    + "Není co fakturovat, měsíc má 0\u{00A0}h.")
     }
 
     @Test func nothingIsBilledWithoutARate() {
@@ -459,9 +485,25 @@ struct HoursBuilderTests {
         #expect(review.prefill == nil)
 
         let issued = Self.action([Self.invoice("1", hours: ["172.5"])], pay: pay)
-        #expect(issued.buttons == [Self.button(.open, "Otevřít fakturu")])
-        #expect(issued.text.hasPrefix("Na faktuře 1 je"))
+        #expect(
+            issued.buttons == [
+                Self.button(.open, "Otevřít fakturu"),
+                Self.button(.createAnother, "Vytvořit novou fakturu", enabled: false),
+            ])
+        #expect(
+            issued.text
+                == "Na faktuře 1 je 172,5\u{00A0}h, to je o 5,5\u{00A0}h méně než tady. "
+                    + "Nejdřív zadejte hodinovou sazbu.")
         #expect(issued.prefill == nil)
+
+        let withoutHours = Self.action([Self.invoice("4", hours: [])], pay: pay)
+        #expect(
+            withoutHours.buttons == [
+                Self.button(.open, "Otevřít fakturu"),
+                Self.button(.createAnother, "Vytvořit novou fakturu", enabled: false),
+            ])
+        #expect(
+            withoutHours.text == "Faktura 4 za tento měsíc nemá řádek s hodinami. Nejdřív zadejte hodinovou sazbu.")
     }
 
     // MARK: The calendar

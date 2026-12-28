@@ -52,21 +52,21 @@ struct MonthInvoiceTests {
     @Test func aDraftWithHoursIsFilledWhenNoIssuedInvoiceHasHours() {
         let draft = Self.invoice("1", hours: ["150", "4"], status: .draft)
 
-        #expect(Self.find([draft]) == .draft(draft, hours: 154, monthHasIssued: false))
+        #expect(Self.find([draft]) == .draft(draft, hours: 154))
     }
 
-    @Test func aDraftWithHoursBesideAnIssuedInvoiceWithoutThemSaysTheMonthHasOne() {
+    @Test func aDraftWithHoursIsFilledBesideAnIssuedInvoiceWithoutThem() {
         let issued = Self.invoice("2", hours: [])
         let draft = Self.invoice("1", status: .draft)
 
-        #expect(Self.find([issued, draft]) == .draft(draft, hours: 176, monthHasIssued: true))
+        #expect(Self.find([issued, draft]) == .draft(draft, hours: 176))
     }
 
     @Test func theNewestOfSeveralDraftsIsUsed() {
         let newest = Self.invoice("2", hours: ["20"], status: .draft)
         let older = Self.invoice("1", hours: ["150"], status: .draft)
 
-        #expect(Self.find([newest, older]) == .draft(newest, hours: 20, monthHasIssued: false))
+        #expect(Self.find([newest, older]) == .draft(newest, hours: 20))
     }
 
     @Test func anIssuedInvoiceWithoutHoursIsOpenedBeforeADraftWithoutThem() {
@@ -93,7 +93,7 @@ struct MonthInvoiceTests {
         let draft = Self.invoice("2", status: .draft)
 
         #expect(Self.find([flagged, flaggedDraft, withoutHours]) == .withoutHours(withoutHours))
-        #expect(Self.find([flagged, flaggedDraft, draft]) == .draft(draft, hours: 176, monthHasIssued: false))
+        #expect(Self.find([flagged, flaggedDraft, draft]) == .draft(draft, hours: 176))
     }
 
     @Test func anInvoiceOfAnotherClientIsIgnored() {

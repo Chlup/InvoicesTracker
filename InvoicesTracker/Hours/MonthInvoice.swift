@@ -10,9 +10,8 @@ nonisolated enum MonthInvoice: Hashable, Sendable {
     /// hours and the hours of the first such line of each.
     case issued(newest: Invoice, count: Int, hours: Decimal, firstLineHours: Decimal)
 
-    /// The newest draft with a line in hours, the hours of its lines in hours, and whether the month has an issued
-    /// invoice without any.
-    case draft(Invoice, hours: Decimal, monthHasIssued: Bool)
+    /// The newest draft with a line in hours, when no issued invoice has one, and the hours of its lines in hours.
+    case draft(Invoice, hours: Decimal)
 
     /// The newest issued invoice, or else draft, when none has a line in hours.
     case withoutHours(Invoice)
@@ -35,7 +34,7 @@ nonisolated enum MonthInvoice: Hashable, Sendable {
             )
         }
         if let draft = drafts.first(where: { !$0.hourLines.isEmpty }) {
-            return .draft(draft, hours: hours(of: draft.hourLines), monthHasIssued: !issued.isEmpty)
+            return .draft(draft, hours: hours(of: draft.hourLines))
         }
         if let invoice = issued.first ?? drafts.first {
             return .withoutHours(invoice)
@@ -53,7 +52,7 @@ nonisolated enum MonthInvoice: Hashable, Sendable {
         switch self {
         case .issued(_, _, let hours, let firstLineHours):
             return hours == billable || firstLineHours == billable
-        case .draft(let invoice, let hours, _):
+        case .draft(let invoice, let hours):
             return hours == billable || invoice.hourLines.first?.quantity == billable
         case .none, .withoutHours, .toReview:
             return false

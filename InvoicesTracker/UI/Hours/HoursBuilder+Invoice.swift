@@ -2,8 +2,9 @@ import Foundation
 
 /// The part of the builder that says what can be done with the invoices of the month.
 nonisolated extension HoursBuilder {
-    /// The buttons and the text for the invoices of the client of `choice`, which is nil without a client. Creating and
-    /// filling are disabled at no hours and without a rate, which the text then says.
+    /// The buttons and the text for the invoices of the client of `choice`, which is nil without a client. A new
+    /// invoice can be created whatever the month already has, and takes all the hours of the month, also those that are
+    /// on another invoice. Creating and filling are disabled at no hours and without a rate, which the text then says.
     static func invoiceAction(
         _ choice: WorkPayChoice?, summary: WorkMonthSummary, input: HoursInput
     ) -> HoursData.InvoiceAction {
@@ -38,20 +39,17 @@ nonisolated extension HoursBuilder {
                 ?? "Otevře se nová faktura s počtem hodin, sazbou a DUZP " + CzechFormat.date(month.lastDay) + "."
 
         case .issued(let invoice, let count, let invoiced, _):
-            action.buttons = [button(.open)]
+            action.buttons = [button(.open), button(.createAnother, enabled: enabled)]
             action.show(invoice)
             let status = invoice.displayStatus(asOf: input.today)
             action.pill = HoursData.StatusPill(text: status.label(asOf: input.today), tone: status.pillTone)
             let comparison = comparison(
                 invoice: invoice, count: count, invoiced: invoiced, found: found, summary: summary)
-            action.text = comparison.text
+            action.text = saying(comparison.text, reason)
             action.textIsAttention = comparison.isAttention
 
-        case .draft(let invoice, let invoiced, let monthHasIssued):
-            action.buttons = [button(.fillDraft, enabled: enabled)]
-            if !monthHasIssued {
-                action.buttons.append(button(.createAnother, enabled: enabled))
-            }
+        case .draft(let invoice, let invoiced):
+            action.buttons = [button(.fillDraft, enabled: enabled), button(.createAnother, enabled: enabled)]
             action.show(invoice)
             let start = "Koncept \(invoice.number) za tento měsíc má "
             action.text =
@@ -62,18 +60,25 @@ nonisolated extension HoursBuilder {
 
         case .withoutHours(let invoice):
             let isDraft = invoice.status == .draft
-            action.buttons = [button(.open, title: isDraft ? HoursText.openDraft : HoursText.openInvoice)]
+            action.buttons = [
+                button(.open, title: isDraft ? HoursText.openDraft : HoursText.openInvoice),
+                button(.createAnother, enabled: enabled),
+            ]
             action.show(invoice)
-            action.text =
-                (isDraft ? "Koncept " : "Faktura ") + invoice.number + " za tento měsíc nemá řádek s hodinami."
+            let subject = (isDraft ? "Koncept " : "Faktura ") + invoice.number
+            action.text = saying(subject + " za tento měsíc nemá řádek s hodinami.", reason)
 
         case .toReview(let invoice):
             action.buttons = [button(.open), button(.createAnother, enabled: enabled)]
             action.show(invoice)
-            action.text =
-                "Faktura \(invoice.number) za tento měsíc je ke kontrole." + (reason.map { " " + $0 } ?? "")
+            action.text = saying("Faktura \(invoice.number) za tento měsíc je ke kontrole.", reason)
         }
         return action
+    }
+
+    /// `text`, followed by `reason`, why no invoice can be created, when there is one.
+    private static func saying(_ text: String, _ reason: String?) -> String {
+        [text, reason].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The button of `kind`, with the title of its kind unless `title` says otherwise. A new invoice of an empty month

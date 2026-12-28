@@ -1961,6 +1961,21 @@ struct HoursModelTests {
         }
     }
 
+    /// The new invoice starts with all the hours of the month, though the issued one has 100 of them.
+    @Test func anotherInvoiceCanBeStartedBesideAnIssuedOne() async throws {
+        try await EditorFixture.with { f in
+            _ = try await storeInvoice("20261001", issued: "2026-10-17", duzp: "2026-10-31", in: f)
+            let model = await loadedModel(of: f)
+
+            await model.act(.createAnother)
+
+            let hours = HoursPrefill(month: october, hours: 176, rateMinor: 7_000, currency: .usd)
+            #expect(
+                f.app.editorRequest
+                    == .new(templateID: f.dollarTemplate.id, clientID: f.bravoID, hours: hours))
+        }
+    }
+
     @Test func openingAnInvoiceShowsTheYearItWasIssuedIn() async throws {
         try await EditorFixture.with { f in
             let id = try await storeInvoice("20260100", issued: "2026-01-05", duzp: "2025-12-31", in: f)
@@ -1969,7 +1984,7 @@ struct HoursModelTests {
             model.selectYear(2025)
             model.selectMonth(12)
             await model.load()
-            #expect(model.data?.invoice.buttons.map(\.kind) == [.open])
+            #expect(model.data?.invoice.buttons.map(\.kind) == [.open, .createAnother])
 
             await model.act(.open)
 
@@ -1980,7 +1995,8 @@ struct HoursModelTests {
         }
     }
 
-    /// The month has got its invoice since the screen last loaded, so it must not get a second one.
+    /// The month has got its invoice since the screen last loaded, so the button of an empty month must not start a
+    /// second one: that is left to the button that says so.
     @Test func anActionThatTheNewerDataDoesNotOfferOnlyShowsThatData() async throws {
         try await EditorFixture.with { f in
             let model = await loadedModel(of: f)
@@ -1992,7 +2008,7 @@ struct HoursModelTests {
 
             #expect(f.app.editorRequest == nil)
             #expect(f.app.screen == .overview)
-            #expect(model.data?.invoice.buttons.map(\.kind) == [.open])
+            #expect(model.data?.invoice.buttons.map(\.kind) == [.open, .createAnother])
         }
     }
 

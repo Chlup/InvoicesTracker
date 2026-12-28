@@ -748,6 +748,70 @@ struct HoursWindowTests {
         }
     }
 
+    /// Beside an invoice that the month already has, with the widest state of an invoice, that of one paid in an
+    /// earlier year, the buttons and the state are drawn in full inside the part of the pay, also where the widest
+    /// sidebar leaves it the least room.
+    @Test func anotherInvoiceIsStartedBesideAPaidOne() async throws {
+        try await EditorFixture.with { f in
+            var invoice = Invoice.fixture(
+                number: "20251201", issued: "2025-12-15", duzp: "2025-12-15", dueDate: "2025-12-29",
+                items: [InvoiceItem(description: "Práce", quantity: decimal("7.5"), unit: "h", unitPriceMinor: 60_000)],
+                payment: Payment.fixture(on: "2025-12-20"))
+            invoice.clientID = f.bravoID
+            invoice.client = ClientSnapshot(client: SearchFixtures.bravo)
+            _ = try await f.database.saveInvoice(invoice)
+            await f.app.didWrite()
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                let model = try await showHours(of: f.app, in: window)
+                model.selectYear(2025)
+                model.selectMonth(12)
+                try await withAccessibilityElements {
+                    let titles = ["Otevřít fakturu", "Vytvořit novou fakturu"]
+                    let pill = "Uhrazená 20.\u{00A0}12.\u{00A0}2025"
+                    /// The first button or the state that is cut, outside the pay or over another one, or nil.
+                    @MainActor func problem() -> String? {
+                        guard let pay = frameOfCard(labelled: "Odměna za měsíc", in: window) else { return "no pay" }
+                        var frames: [(name: String, frame: CGRect)] = []
+                        for title in titles {
+                            guard
+                                let frame = accessibilityButton(labelled: title, in: window)?.accessibilityFrame?()
+                            else {
+                                return "no \(title)"
+                            }
+                            let button = Button(title) {}.buttonStyle(CapsuleButtonStyle(.secondary)).fixedSize()
+                            let needed = NSHostingView(rootView: button).fittingSize.width
+                            if frame.width < needed - 0.5 { return "\(title) is cut: \(frame.width) of \(needed)" }
+                            frames.append((title, frame))
+                        }
+                        guard let state = frameOfText(startingWith: pill, in: window) else { return "no state" }
+                        frames.append((pill, state))
+                        for (index, item) in frames.enumerated() {
+                            if item.frame.minX < pay.minX - 0.5 || item.frame.maxX > pay.maxX + 0.5 {
+                                return "\(item.name) is outside: \(item.frame) of \(pay)"
+                            }
+                            if frames[..<index].contains(where: { $0.frame.intersects(item.frame) }) {
+                                return "\(item.name) is over another one"
+                            }
+                        }
+                        return nil
+                    }
+                    try await waitUntil { accessibilityButton(labelled: titles[0], in: window) != nil }
+                    try await layOut(window)
+                    #expect(problem() == nil)
+                    widenSidebar(of: window)
+                    try await layOut(window)
+                    #expect(problem() == nil)
+                    try await expectSettled(window) { windowLayoutProblems(in: window) + viewsOutside(window) }
+
+                    try press("Vytvořit novou fakturu", in: window)
+
+                    try await waitUntil { f.app.editor != nil }
+                    #expect(f.app.editor?.items.map(\.quantityText) == ["184"])
+                }
+            }
+        }
+    }
+
     @Test func aDisabledButtonSaysWhy() async throws {
         try await EditorFixture.with { f in
             try await f.database.saveWork(

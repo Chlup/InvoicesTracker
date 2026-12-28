@@ -29,7 +29,7 @@ private nonisolated enum HoursResultMetrics {
     /// The space between the buttons of the invoice, its pill and its text.
     static let invoiceGap: CGFloat = 12
 
-    /// The space between the buttons of the invoice and its text where the text stands under them.
+    /// The space between the buttons of the invoice, its pill and its text where they stand under one another.
     static let invoiceLineGap: CGFloat = 8
 
     /// The space between the plus and the words of the button of a new invoice.
@@ -194,7 +194,8 @@ struct HoursResultCard: View {
 
     // MARK: The invoice
 
-    /// The buttons and the pill, and the text beside them where it has 220 points, otherwise under them.
+    /// The buttons and the pill, and the text beside them where it has 220 points, otherwise under them. The pill goes
+    /// on to a row of its own where the buttons leave it no room.
     private var invoice: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: HoursResultMetrics.invoiceGap) {
@@ -205,7 +206,7 @@ struct HoursResultCard: View {
                         idealWidth: HoursResultMetrics.invoiceTextWidth, maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: HoursResultMetrics.invoiceLineGap) {
-                HStack(spacing: HoursResultMetrics.invoiceGap) {
+                FlowLayout(spacing: HoursResultMetrics.invoiceGap, lineSpacing: HoursResultMetrics.invoiceLineGap) {
                     invoiceButtons
                 }
                 invoiceText
