@@ -8,7 +8,10 @@ nonisolated struct HoursSource: Sendable {
     /// The deviations of the days of the month, by day.
     var deviations: [CivilDate: Int]
 
-    /// The years that have a deviation on some day, ascending.
+    /// The further hours of the month, which belong to no day, 0 when it has none.
+    var extraHours: Int
+
+    /// The years that have a deviation on some day or further hours in some month, ascending.
     var yearsWithHours: [Int]
 
     /// All rows of pay, the oldest first.
@@ -36,8 +39,22 @@ private nonisolated enum WorkHoursQueries {
     /// Arguments: the first and the last day.
     static let daysBetween = "SELECT date, hours FROM work_day WHERE date BETWEEN ? AND ?"
 
-    /// The year of every day with a deviation, each once, ascending.
-    static let yearsWithDays = "SELECT DISTINCT substr(date, 1, 4) FROM work_day ORDER BY 1"
+    /// The year of every day with a deviation and of every month with further hours, each once, ascending.
+    static let yearsWithHours = """
+        SELECT substr(date, 1, 4) FROM work_day UNION SELECT substr(month, 1, 4) FROM work_extra ORDER BY 1
+        """
+
+    /// Arguments: a month. Its further hours, or no row.
+    static let extraOfMonth = "SELECT hours FROM work_extra WHERE month = ?"
+
+    /// Arguments: the month, the hours.
+    static let storeExtra = """
+        INSERT INTO work_extra(month, hours) VALUES (?, ?)
+        ON CONFLICT(month) DO UPDATE SET hours = excluded.hours
+        """
+
+    /// Arguments: the month.
+    static let removeExtra = "DELETE FROM work_extra WHERE month = ?"
 
     static let pay = "SELECT month, client_id, template_id, currency, rate_minor FROM work_pay ORDER BY month"
 
@@ -78,8 +95,11 @@ extension Database {
             }
             return deviations
         }
+        let extraHours = try read { connection in
+            try connection.query(WorkHoursQueries.extraOfMonth, [.text(month.iso)]).first?.int(0) ?? 0
+        }
         let years = try read { connection in
-            try connection.query(WorkHoursQueries.yearsWithDays).map { try $0.yearOfStoredDate(0) }
+            try connection.query(WorkHoursQueries.yearsWithHours).map { try $0.yearOfStoredDate(0) }
         }
         let pay = try read { connection in
             try connection.query(WorkHoursQueries.pay).map { try WorkPay(row: $0) }
@@ -102,22 +122,27 @@ extension Database {
         }
 
         return HoursSource(
-            month: month, deviations: deviations, yearsWithHours: years, pay: pay, templates: try templates(),
-            clients: clients, invoices: invoices, fxState: fxState, crownRates: crownRates)
+            month: month, deviations: deviations, extraHours: extraHours, yearsWithHours: years, pay: pay,
+            templates: try templates(), clients: clients, invoices: invoices, fxState: fxState,
+            crownRates: crownRates)
     }
 
-    /// Stores the rows of `pay`, each replacing the row of its month, and then the changes of `days`, all in one
-    /// transaction. A change of zero hours removes the deviation of its day. The `fixing` pay of a change is stored
-    /// when the change is not zero and no row of pay is in its month or before it, which includes the rows of `pay`.
+    /// Stores the rows of `pay`, each replacing the row of its month, then the changes of `days` and then those of
+    /// `months`, all in one transaction. A change of zero hours removes the deviation of its day, or the further hours
+    /// of its month. The `fixing` pay of a change is stored when the change is not zero and no row of pay is in its
+    /// month or before it, which includes the rows of `pay`.
     ///
-    /// Throws `WorkHoursError.hoursOutOfRange` for a deviation that the day cannot have, and
-    /// `WorkHoursError.rateNotPositive` for a rate of zero or less, and stores nothing of the call then.
-    func saveWork(pay: [WorkPay], days: [WorkDayChange]) throws {
-        guard days.allSatisfy({ WorkHours.deviationRange(on: $0.day).contains($0.hours) }) else {
+    /// Throws `WorkHoursError.hoursOutOfRange` for a deviation that the day cannot have or further hours out of
+    /// `WorkHours.extraHoursRange`, and `WorkHoursError.rateNotPositive` for a rate of zero or less, and stores nothing
+    /// of the call then.
+    func saveWork(pay: [WorkPay], days: [WorkDayChange], months: [WorkMonthChange]) throws {
+        guard days.allSatisfy({ WorkHours.deviationRange(on: $0.day).contains($0.hours) }),
+            months.allSatisfy({ WorkHours.extraHoursRange.contains($0.hours) })
+        else {
             throw WorkHoursError.hoursOutOfRange
         }
-        let rates = (pay + days.compactMap(\.fixing)).compactMap(\.rateMinor)
-        guard rates.allSatisfy({ $0 > 0 }) else {
+        let fixed = days.compactMap(\.fixing) + months.compactMap(\.fixing)
+        guard (pay + fixed).compactMap(\.rateMinor).allSatisfy({ $0 > 0 }) else {
             throw WorkHoursError.rateNotPositive
         }
         try write { connection in
@@ -130,13 +155,27 @@ extension Database {
                     continue
                 }
                 try connection.run(WorkHoursQueries.storeDay, [.day(change.day), .int(change.hours)])
-                if let fixing = change.fixing,
-                    try connection.query(WorkHoursQueries.payHoldingIn, [.text(fixing.month.iso)]).isEmpty
-                {
-                    try connection.run(WorkHoursQueries.storePay, fixing.values)
+                try Self.storeUnlessPayHolds(change.fixing, in: connection)
+            }
+            for change in months {
+                guard change.hours != 0 else {
+                    try connection.run(WorkHoursQueries.removeExtra, [.text(change.month.iso)])
+                    continue
                 }
+                try connection.run(WorkHoursQueries.storeExtra, [.text(change.month.iso), .int(change.hours)])
+                try Self.storeUnlessPayHolds(change.fixing, in: connection)
             }
         }
+    }
+
+    /// Stores `fixing`, if there is one, unless a row of pay is in its month or before it.
+    private static func storeUnlessPayHolds(_ fixing: WorkPay?, in connection: SQLiteConnection) throws {
+        guard let fixing,
+            try connection.query(WorkHoursQueries.payHoldingIn, [.text(fixing.month.iso)]).isEmpty
+        else {
+            return
+        }
+        try connection.run(WorkHoursQueries.storePay, fixing.values)
     }
 }
 

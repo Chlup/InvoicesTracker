@@ -1635,7 +1635,8 @@ struct BackupTests {
         let clientID = try await database.saveClient(SearchFixtures.alfa)
         let pay = WorkPay(month: october, clientID: clientID, templateID: nil, currency: .czk, rateMinor: 60_000)
         try await database.saveWork(
-            pay: [pay], days: [WorkDayChange(day: civilDate("2026-10-07"), hours: 2, fixing: nil)])
+            pay: [pay], days: [WorkDayChange(day: civilDate("2026-10-07"), hours: 2, fixing: nil)],
+            months: [WorkMonthChange(month: october, hours: 6, fixing: nil)])
         let (keys, _) = try BackupFixtures.keys(for: key)
         let service = BackupService(
             backupsDirectory: directory.appending(path: "Backups", directoryHint: .isDirectory),
@@ -1647,7 +1648,8 @@ struct BackupTests {
         var changed = pay
         changed.rateMinor = 70_000
         try await database.saveWork(
-            pay: [changed], days: [WorkDayChange(day: civilDate("2026-10-08"), hours: -3, fixing: nil)])
+            pay: [changed], days: [WorkDayChange(day: civilDate("2026-10-08"), hours: -3, fixing: nil)],
+            months: [WorkMonthChange(month: october, hours: 9, fixing: nil)])
 
         let extracted = directory.appending(path: "extracted.sqlite")
         try BackupFormat.extractDatabase(from: backup.url, to: extracted)
@@ -1655,6 +1657,7 @@ struct BackupTests {
         let source = try await restored.hoursSource(month: october, today: today)
         #expect(source.pay == [pay])
         #expect(source.deviations == [civilDate("2026-10-07"): 2])
+        #expect(source.extraHours == 6)
         await restored.close()
     }
 

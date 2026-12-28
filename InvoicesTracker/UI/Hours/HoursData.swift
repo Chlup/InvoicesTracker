@@ -13,6 +13,9 @@ nonisolated struct HoursInput: Sendable {
     /// The text of the field of the day while it is edited, otherwise nil.
     var typedDeviation: String?
 
+    /// The text of the field of the further hours while it is edited, otherwise nil.
+    var typedExtraHours: String?
+
     /// The text of the field of the rate while it is edited, otherwise nil.
     var typedRate: String?
 
@@ -56,6 +59,26 @@ nonisolated struct HoursData: Equatable, Sendable {
     nonisolated struct StatusPill: Equatable, Sendable {
         var text: String
         var tone: PillTone
+    }
+
+    // MARK: The further hours
+
+    /// The field of the further hours of the month, which belong to no day.
+    nonisolated struct ExtraHours: Equatable, Sendable {
+        /// "Další hodiny".
+        var label: String
+
+        /// The text of the field, the hours without a sign and a unit or what is being typed.
+        var fieldText: String
+
+        var canSubtract: Bool
+        var canAdd: Bool
+
+        /// That the hours belong to no day, or why what was typed does not count as it is.
+        var hint: String
+
+        /// Whether the hint corrects what was typed.
+        var hintIsAttention: Bool
     }
 
     // MARK: The pay
@@ -304,6 +327,9 @@ nonisolated struct HoursData: Equatable, Sendable {
 
     /// The working hours, the overtime and the hours not worked.
     var tiles: [FigureTileData]
+
+    /// The further hours of the month, beside the tiles.
+    var extraHours: ExtraHours
 
     var calendar: Calendar
 

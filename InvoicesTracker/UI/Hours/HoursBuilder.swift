@@ -1,7 +1,7 @@
 import Foundation
 
 /// Makes the texts and figures of Hodiny from the data of one month. This part makes the row of months, the result
-/// with its tiles and the pay. The invoice of the month and the days are made in the other parts.
+/// with its tiles, the further hours and the pay. The invoice of the month and the days are made in the other parts.
 nonisolated enum HoursBuilder {
     /// The row of months of the year of `selected`, seen on `today`.
     static func monthRow(selected: YearMonth, today: CivilDate) -> HoursMonthRow {
@@ -17,7 +17,8 @@ nonisolated enum HoursBuilder {
     /// What the screen shows of the month of `input.source`.
     static func build(_ input: HoursInput) -> HoursData {
         let source = input.source
-        let summary = WorkMonthSummary(month: source.month, deviations: source.deviations)
+        let summary = WorkMonthSummary(
+            month: source.month, deviations: source.deviations, extraHours: source.extraHours)
         let choice = WorkPayLookup.choice(
             for: source.month, pay: source.pay, templates: source.templates, clients: source.clients)
 
@@ -26,6 +27,7 @@ nonisolated enum HoursBuilder {
             pay: pay(choice, hours: summary.billableHours, input: input),
             invoice: invoiceAction(choice, summary: summary, input: input),
             tiles: tiles(summary),
+            extraHours: extraHours(input),
             calendar: calendar(input),
             day: day(input),
             deviations: deviationList(input),
@@ -40,7 +42,8 @@ nonisolated enum HoursBuilder {
 
     // MARK: The result
 
-    /// The hours to bill, with a sentence that says whether `month` is over, running or to come.
+    /// The hours to bill, with a sentence that says whether `month` is over, running or to come, and that further hours
+    /// are in the sum when the month has any.
     private static func figure(_ summary: WorkMonthSummary, month: YearMonth, today: CivilDate) -> KeyFigureData {
         let current = YearMonth(of: today)
         let sentence =
@@ -53,7 +56,7 @@ nonisolated enum HoursBuilder {
             }
         return KeyFigureData(
             eyebrow: "K fakturaci za " + CzechFormat.monthYear(month), figure: HoursText.hours(summary.billableHours),
-            sentence: sentence)
+            sentence: summary.extraHours > 0 ? sentence + " " + HoursText.includesExtraHours : sentence)
     }
 
     /// The working hours, the overtime and the hours not worked.
@@ -75,6 +78,37 @@ nonisolated enum HoursBuilder {
                 note: summary.missingDays > 0 ? HoursText.days(summary.missingDays) : HoursText.noMissing,
                 tone: summary.missingDays > 0 ? .attention : .muted),
         ]
+    }
+
+    // MARK: The further hours
+
+    /// Reads `text` as the further hours of a month, as `deviation(from:on:)` reads a deviation, for 0 to 999 hours.
+    static func extraHours(from text: String) -> TypedHours? {
+        typedHours(from: text, in: WorkHours.extraHoursRange)
+    }
+
+    /// The field of the further hours, with a hint that corrects what is being typed.
+    private static func extraHours(_ input: HoursInput) -> HoursData.ExtraHours {
+        let hours = input.source.extraHours
+        let range = WorkHours.extraHoursRange
+        let problem = input.typedExtraHours.flatMap { extraHours(from: $0)?.problem }
+
+        let hint =
+            switch problem {
+            case .tooMany:
+                HoursText.tooManyExtraHours
+            case .tooFew:
+                HoursText.extraHoursBelowZero
+            case .fraction:
+                "Zapisují se jen celé hodiny, počítá se \(HoursText.hours(hours))."
+            case nil:
+                HoursText.extraHoursHint
+            }
+
+        return HoursData.ExtraHours(
+            label: HoursText.extraHours, fieldText: input.typedExtraHours ?? String(hours),
+            canSubtract: hours > range.lowerBound, canAdd: hours < range.upperBound, hint: hint,
+            hintIsAttention: problem != nil)
     }
 
     // MARK: The pay

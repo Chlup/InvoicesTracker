@@ -16,8 +16,8 @@ struct SchemaTests {
     /// The tables of the dollars still held and of their conversions, which v6 adds.
     private static let usdTables = ["usd_kept", "usd_conversion", "usd_conversion_part"]
 
-    /// The tables of the hours of the days and of the hourly rate of the months, which v7 adds.
-    private static let workTables = ["work_day", "work_pay"]
+    /// The tables of the hours of the days, of the further hours and of the hourly rate of the months, which v7 adds.
+    private static let workTables = ["work_day", "work_extra", "work_pay"]
 
     /// Every table of the schema: those of v1, the family, which v2 adds, the months of the expected invoices that
     /// the person changed, which v3 adds, those of the dollars and those of the hours.

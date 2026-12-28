@@ -649,19 +649,27 @@ private nonisolated extension Schema {
 // MARK: - Version 7
 
 private nonisolated extension Schema {
-    /// The deviations of the hours of the days and the hourly rate of the months.
+    /// The deviations of the hours of the days, the further hours of the months and their hourly rate.
     static func createVersion7(_ connection: SQLiteConnection, _ searchIndex: SearchIndexKind) throws {
         try connection.execute(workTables)
     }
 
     /// A row of `work_day` is a day whose hours differ from its regular ones, by `hours`. What a day of the week can
-    /// differ by is checked by the repository. A row of `work_pay` holds from its month (`YYYY-MM`) until the next
+    /// differ by is checked by the repository. A row of `work_extra` is a month (`YYYY-MM`) with further hours that
+    /// belong to no day. A row of `work_pay` holds from its month (`YYYY-MM`) until the next
     /// one: the client and the template the hours are billed with, and the rate of an hour in minor units of
     /// `currency`, NULL when the person emptied it. A row goes with its client, and stays without its template.
     static let workTables = """
         CREATE TABLE work_day (
             date TEXT NOT NULL PRIMARY KEY,
             hours INTEGER NOT NULL CHECK (typeof(hours) = 'integer' AND hours <> 0 AND hours BETWEEN -8 AND 24)
+        );
+
+        CREATE TABLE work_extra (
+            month TEXT NOT NULL PRIMARY KEY CHECK (
+                month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(month, 6, 2) BETWEEN '01' AND '12'
+            ),
+            hours INTEGER NOT NULL CHECK (typeof(hours) = 'integer' AND hours BETWEEN 1 AND 999)
         );
 
         CREATE TABLE work_pay (

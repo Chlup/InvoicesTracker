@@ -92,8 +92,8 @@ nonisolated extension HoursBuilder {
     }
 
     /// What the issued invoices of the month, `count` of them with `invoiced` hours and `newest` the first, say beside
-    /// the hours of the month. In a month without deviations they only say their hours, so that old months carry no
-    /// warning.
+    /// the hours of the month. In a month with nothing entered, neither a deviation nor further hours, they only say
+    /// their hours, so that old months carry no warning.
     private static func comparison(
         invoice newest: Invoice, count: Int, invoiced: Decimal, found: MonthInvoice, summary: WorkMonthSummary
     ) -> (text: String, isAttention: Bool) {
@@ -102,7 +102,7 @@ nonisolated extension HoursBuilder {
             count, one: "faktuře", few: "fakturách", many: "fakturách", separator: CzechFormat.noBreakSpace)
         let subject = count == 1 ? "Na faktuře \(newest.number)" : "Na \(several) za tento měsíc"
         let says = subject + " je " + HoursText.hours(invoiced)
-        guard summary.hasDeviations else {
+        guard summary.hasEntries else {
             return (says + ".", false)
         }
         if found.agrees(withHours: billable) {

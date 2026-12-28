@@ -32,15 +32,15 @@ struct HoursBuilderTests {
     }
 
     private static func source(
-        month: YearMonth = october, deviations: [CivilDate: Int]? = nil, pay: [WorkPay] = [],
+        month: YearMonth = october, deviations: [CivilDate: Int]? = nil, extraHours: Int = 0, pay: [WorkPay] = [],
         templates: [InvoiceTemplate] = [template(10)], clients: [Client] = [bravo, alfa], invoices: [Invoice] = [],
         crownRates: [CurrencyCode: ExchangeRate] = [
             .usd: ExchangeRate(currency: .usd, amount: 1, rate: decimal("21.359"))
         ]
     ) -> HoursSource {
         HoursSource(
-            month: month, deviations: deviations ?? self.deviations, yearsWithHours: [2026], pay: pay,
-            templates: templates, clients: clients, invoices: invoices,
+            month: month, deviations: deviations ?? self.deviations, extraHours: extraHours, yearsWithHours: [2026],
+            pay: pay, templates: templates, clients: clients, invoices: invoices,
             fxState: YearFXState(
                 year: month.year, chosen: .cnbDaily, rates: [], paidCurrencies: [], today: today),
             crownRates: crownRates)
@@ -48,13 +48,14 @@ struct HoursBuilderTests {
 
     private static func build(
         _ source: HoursSource = source(), today: CivilDate = today, selected: String? = nil,
-        typedDeviation: String? = nil, typedRate: String? = nil, rateIsRefused: Bool = false, saveFailed: Bool = false
+        typedDeviation: String? = nil, typedExtraHours: String? = nil, typedRate: String? = nil,
+        rateIsRefused: Bool = false, saveFailed: Bool = false
     ) -> HoursData {
         HoursBuilder.build(
             HoursInput(
                 today: today, source: source, selectedDay: selected.map { civilDate($0) },
-                typedDeviation: typedDeviation, typedRate: typedRate, rateIsRefused: rateIsRefused,
-                saveFailed: saveFailed))
+                typedDeviation: typedDeviation, typedExtraHours: typedExtraHours, typedRate: typedRate,
+                rateIsRefused: rateIsRefused, saveFailed: saveFailed))
     }
 
     /// An invoice of Bravo with a line in hours for each of `hours`, or one line in pieces without any.
@@ -631,27 +632,121 @@ struct HoursBuilderTests {
         #expect(ends("2026-10-10", 24) == [true, false])
     }
 
-    @Test func aTypedDeviationIsReadAsWholeHoursWithinTheDay() {
+    @Test func theTextOfADeviationIsReadAsWholeHoursWithinTheDay() {
         let wednesday = civilDate("2026-10-07")
         let saturday = civilDate("2026-10-10")
-        func read(_ text: String, on day: CivilDate) -> TypedDeviation? {
+        func read(_ text: String, on day: CivilDate) -> TypedHours? {
             HoursBuilder.deviation(from: text, on: day)
         }
 
-        #expect(read("+2", on: wednesday) == TypedDeviation(hours: 2))
-        #expect(read("-4", on: wednesday) == TypedDeviation(hours: -4))
-        #expect(read("\u{2212}4", on: wednesday) == TypedDeviation(hours: -4))
-        #expect(read(" 3 ", on: wednesday) == TypedDeviation(hours: 3))
-        #expect(read("1,5", on: wednesday) == TypedDeviation(hours: 1, problem: .fraction))
-        #expect(read("1.5", on: wednesday) == TypedDeviation(hours: 1, problem: .fraction))
-        #expect(read("\u{2212}3,5", on: wednesday) == TypedDeviation(hours: -3, problem: .fraction))
-        #expect(read("99", on: wednesday) == TypedDeviation(hours: 16, problem: .tooMany))
-        #expect(read("-9", on: wednesday) == TypedDeviation(hours: -8, problem: .tooFew))
-        #expect(read("-1", on: saturday) == TypedDeviation(hours: 0, problem: .tooFew))
-        #expect(read("25", on: saturday) == TypedDeviation(hours: 24, problem: .tooMany))
+        #expect(read("+2", on: wednesday) == TypedHours(hours: 2))
+        #expect(read("-4", on: wednesday) == TypedHours(hours: -4))
+        #expect(read("\u{2212}4", on: wednesday) == TypedHours(hours: -4))
+        #expect(read(" 3 ", on: wednesday) == TypedHours(hours: 3))
+        #expect(read("1,5", on: wednesday) == TypedHours(hours: 1, problem: .fraction))
+        #expect(read("1.5", on: wednesday) == TypedHours(hours: 1, problem: .fraction))
+        #expect(read("\u{2212}3,5", on: wednesday) == TypedHours(hours: -3, problem: .fraction))
+        #expect(read("99", on: wednesday) == TypedHours(hours: 16, problem: .tooMany))
+        #expect(read("-9", on: wednesday) == TypedHours(hours: -8, problem: .tooFew))
+        #expect(read("-1", on: saturday) == TypedHours(hours: 0, problem: .tooFew))
+        #expect(read("25", on: saturday) == TypedHours(hours: 24, problem: .tooMany))
         for text in ["", "abc", "\u{2212}", "+", "+-2", "-+2", "2h"] {
             #expect(read(text, on: wednesday) == nil, "\(text)")
         }
+    }
+
+    // MARK: The further hours
+
+    @Test func theFurtherHoursHaveTheirFieldStepsAndHint() {
+        func extra(_ hours: Int) -> HoursData.ExtraHours {
+            Self.build(Self.source(extraHours: hours)).extraHours
+        }
+        func expected(_ text: String, canSubtract: Bool, canAdd: Bool) -> HoursData.ExtraHours {
+            HoursData.ExtraHours(
+                label: "Další hodiny", fieldText: text, canSubtract: canSubtract, canAdd: canAdd,
+                hint: "nepatří k žádnému dni", hintIsAttention: false)
+        }
+
+        #expect(extra(0) == expected("0", canSubtract: false, canAdd: true))
+        #expect(extra(6) == expected("6", canSubtract: true, canAdd: true))
+        #expect(extra(999) == expected("999", canSubtract: true, canAdd: false))
+        #expect(HoursText.subtractExtraHour == "Ubrat hodinu z dalších hodin")
+        #expect(HoursText.addExtraHour == "Přidat hodinu k dalším hodinám")
+    }
+
+    @Test(
+        arguments: [
+            ("12", "nepatří k žádnému dni", false),
+            ("12,", "nepatří k žádnému dni", false),
+            ("12,5", "Zapisují se jen celé hodiny, počítá se 12\u{00A0}h.", true),
+            ("+3", "nepatří k žádnému dni", false),
+            ("-4", "Odečíst hodiny jde jen u jednotlivých dnů.", true),
+            ("\u{2212}4", "Odečíst hodiny jde jen u jednotlivých dnů.", true),
+            ("1000", "Víc než 999\u{00A0}h zapsat nejde.", true),
+            ("abc", "nepatří k žádnému dni", false),
+            ("", "nepatří k žádnému dni", false),
+        ])
+    func theTypedFurtherHoursAreShownAsTypedAndCorrected(typed: String, hint: String, isAttention: Bool) {
+        // The hours that count are already those of the month.
+        let extra = Self.build(Self.source(extraHours: 12), typedExtraHours: typed).extraHours
+
+        #expect(extra.fieldText == typed)
+        #expect(extra.hint == hint)
+        #expect(extra.hintIsAttention == isAttention)
+    }
+
+    @Test func theTypedFurtherHoursAreReadAsWholeHoursFromNoneTo999() {
+        func read(_ text: String) -> TypedHours? {
+            HoursBuilder.extraHours(from: text)
+        }
+
+        #expect(read("12") == TypedHours(hours: 12))
+        #expect(read("12,5") == TypedHours(hours: 12, problem: .fraction))
+        #expect(read("+3") == TypedHours(hours: 3))
+        #expect(read("-4") == TypedHours(hours: 0, problem: .tooFew))
+        #expect(read("\u{2212}4") == TypedHours(hours: 0, problem: .tooFew))
+        #expect(read("999") == TypedHours(hours: 999))
+        #expect(read("1000") == TypedHours(hours: 999, problem: .tooMany))
+        for text in ["12,", "abc", ""] {
+            #expect(read(text) == nil, "\(text)")
+        }
+    }
+
+    @Test func theFurtherHoursCountInTheFigureThePayAndThePrefill() {
+        let data = Self.build(Self.source(extraHours: 6))
+
+        #expect(data.figure.figure == "184\u{00A0}h")
+        #expect(data.pay.amount == "12\u{00A0}880,00\u{00A0}USD")
+        #expect(data.invoice.prefill == HoursPrefill(month: Self.october, hours: 184, rateMinor: 7_000, currency: .usd))
+        #expect(data.tiles == Self.build().tiles)
+    }
+
+    @Test(arguments: ["2026-11-01", "2026-10-17", "2026-09-30"])
+    func theSentenceAddsThatTheFurtherHoursAreInTheSum(today: String) throws {
+        let without = try #require(Self.build(today: civilDate(today)).figure.sentence)
+        let summed = Self.build(Self.source(extraHours: 1), today: civilDate(today)).figure.sentence
+
+        #expect(!without.contains("další hodiny"))
+        #expect(summed == without + " V součtu jsou i další hodiny, které nepatří k žádnému dni.")
+    }
+
+    @Test func furtherHoursAloneTurnTheComparisonOfAPastMonthOrange() {
+        let invoices = [Self.invoice("1", hours: ["176"])]
+        let today = civilDate("2026-11-15")
+        let untouched = Self.build(Self.source(deviations: [:], invoices: invoices), today: today).invoice
+        let extra = Self.build(Self.source(deviations: [:], extraHours: 2, invoices: invoices), today: today).invoice
+
+        #expect(untouched.text == "Na faktuře 1 je 176\u{00A0}h.")
+        #expect(!untouched.textIsAttention)
+        #expect(extra.text == "Na faktuře 1 je 176\u{00A0}h, to je o 2\u{00A0}h méně než tady.")
+        #expect(extra.textIsAttention)
+    }
+
+    @Test func theFurtherHoursAreNotInTheListOfDeviations() {
+        #expect(Self.build(Self.source(extraHours: 6)).deviations == Self.build().deviations)
+        #expect(
+            Self.build(Self.source(deviations: [:], extraHours: 6)).deviations
+                == Self.build(Self.source(deviations: [:])).deviations)
     }
 
     // MARK: The list and the rest of the page

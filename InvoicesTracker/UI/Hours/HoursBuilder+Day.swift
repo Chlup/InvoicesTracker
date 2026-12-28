@@ -1,20 +1,20 @@
 import Foundation
 
-/// What was typed as the deviation of a day, as far as it can be stored.
-nonisolated struct TypedDeviation: Equatable {
+/// What was typed as the deviation of a day or as the further hours of a month, as far as it can be stored.
+nonisolated struct TypedHours: Equatable {
     /// Why the typed number does not count as it is.
     nonisolated enum Problem: Equatable {
-        /// The day would have more than 24 hours.
+        /// Above the range: a day would have more than 24 hours, or a month more than 999 further hours.
         case tooMany
 
-        /// The day would have less than 0 hours.
+        /// Below the range: a day would have less than 0 hours, or a month less than 0 further hours.
         case tooFew
 
         /// Only the whole hours count.
         case fraction
     }
 
-    /// The whole hours that count, within the range of the day.
+    /// The whole hours that count, within the range.
     var hours: Int
 
     var problem: Problem?
@@ -22,9 +22,14 @@ nonisolated struct TypedDeviation: Equatable {
 
 /// The part of the builder that makes the calendar, the detail of the selected day and the list of deviations.
 nonisolated extension HoursBuilder {
-    /// Reads `text` as the deviation of `day`: a number with an optional sign, "+" or a minus. A number out of the
-    /// range of the day counts as its end, and a fraction as its whole part. Nil when `text` is not a number.
-    static func deviation(from text: String, on day: CivilDate) -> TypedDeviation? {
+    /// Reads `text` as the deviation of `day`, within the range of the day (`typedHours(from:in:)`).
+    static func deviation(from text: String, on day: CivilDate) -> TypedHours? {
+        typedHours(from: text, in: WorkHours.deviationRange(on: day))
+    }
+
+    /// Reads `text` as hours of `range`: a number with an optional sign, "+" or a minus. A number out of the range
+    /// counts as its end, and a fraction as its whole part. Nil when `text` is not a number.
+    static func typedHours(from text: String, in range: ClosedRange<Int>) -> TypedHours? {
         var number = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if number.hasPrefix("+") {
             number.removeFirst()
@@ -35,15 +40,14 @@ nonisolated extension HoursBuilder {
         // Any number of decimals is a fraction to drop, not a text to refuse.
         guard let value = AmountParser.decimal(number, maxFractionDigits: number.count) else { return nil }
 
-        let range = WorkHours.deviationRange(on: day)
         if value > Decimal(range.upperBound) {
-            return TypedDeviation(hours: range.upperBound, problem: .tooMany)
+            return TypedHours(hours: range.upperBound, problem: .tooMany)
         }
         if value < Decimal(range.lowerBound) {
-            return TypedDeviation(hours: range.lowerBound, problem: .tooFew)
+            return TypedHours(hours: range.lowerBound, problem: .tooFew)
         }
         let whole = DecimalMath.rounded(value, scale: 0, value < 0 ? .up : .down)
-        return TypedDeviation(hours: Int(DecimalMath.halfUp(whole)), problem: whole == value ? nil : .fraction)
+        return TypedHours(hours: Int(DecimalMath.halfUp(whole)), problem: whole == value ? nil : .fraction)
     }
 
     /// The calendar of the month, its weeks starting on Monday.

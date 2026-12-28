@@ -43,6 +43,23 @@ nonisolated enum HoursText {
     /// The note of the tile of the hours not worked of a month without any.
     static let noMissing = "nic"
 
+    /// What the sentence under the figure adds in a month with further hours.
+    static let includesExtraHours = "V součtu jsou i další hodiny, které nepatří k žádnému dni."
+
+    // MARK: The further hours
+
+    /// The label over the field of the further hours of a month, also the name VoiceOver reads for it and its group.
+    static let extraHours = "Další hodiny"
+
+    /// The names of the buttons beside the field of the further hours.
+    static let subtractExtraHour = "Ubrat hodinu z dalších hodin"
+    static let addExtraHour = "Přidat hodinu k dalším hodinám"
+
+    /// What stands under the field of the further hours, and why what was typed does not count.
+    static let extraHoursHint = "nepatří k žádnému dni"
+    static let extraHoursBelowZero = "Odečíst hodiny jde jen u jednotlivých dnů."
+    static let tooManyExtraHours = "Víc než \(WorkHours.extraHoursRange.upperBound)\(space)h zapsat nejde."
+
     // MARK: The pay
 
     /// The name VoiceOver reads for the part of the card with the pay.

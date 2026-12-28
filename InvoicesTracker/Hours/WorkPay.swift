@@ -31,9 +31,23 @@ nonisolated struct WorkDayChange: Hashable, Sendable {
     var fixing: WorkPay?
 }
 
+/// New further hours of a month.
+nonisolated struct WorkMonthChange: Hashable, Sendable {
+    /// The month that changes.
+    var month: YearMonth
+
+    /// The further hours of the month (`WorkHours.extraHoursRange`). Zero removes them.
+    var hours: Int
+
+    /// The pay of the month as the person sees it. It is stored with hours that are not zero when no row of pay is in
+    /// the month or before it, so that a later change of a template does not change the month.
+    var fixing: WorkPay?
+}
+
 /// What the hours and the rate refuse to store.
 nonisolated enum WorkHoursError: Error, Equatable {
-    /// A deviation would give a day less than 0 or more than 24 hours.
+    /// A deviation would give a day less than 0 or more than 24 hours, or the further hours of a month are not from 0
+    /// to 999.
     case hoursOutOfRange
 
     /// A rate of an hour is not above zero.
