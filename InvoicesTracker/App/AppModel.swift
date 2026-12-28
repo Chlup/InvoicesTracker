@@ -75,11 +75,12 @@ nonisolated enum EditorRequest: Equatable, Sendable {
     case chooser
 
     /// A new invoice: blank, or from the template with this id. A blank one starts with the client with `clientID`
-    /// (Nová faktura on the row of a client in Odběratelé) rather than with the first client.
-    case new(templateID: Int64?, clientID: Int64? = nil)
+    /// (Nová faktura on the row of a client in Odběratelé) rather than with the first client. With `hours` it is the
+    /// invoice for the hours of a month.
+    case new(templateID: Int64?, clientID: Int64? = nil, hours: HoursPrefill? = nil)
 
-    /// The invoice with this id.
-    case edit(Int64)
+    /// The invoice with this id. A draft is opened with `hours` put into it.
+    case edit(Int64, hours: HoursPrefill? = nil)
 }
 
 // MARK: - App model

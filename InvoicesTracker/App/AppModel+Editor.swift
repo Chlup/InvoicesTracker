@@ -3,8 +3,11 @@ import Foundation
 /// What the person chose that would throw away the invoice they are writing.
 nonisolated enum DiscardCause: Hashable, Sendable {
     /// A choice in the chooser: a new invoice, blank or from the template with this id; or Nová faktura on the card of
-    /// the client with `clientID`.
-    case newInvoice(templateID: Int64?, clientID: Int64? = nil)
+    /// the client with `clientID`; or the invoice for the `hours` of a month.
+    case newInvoice(templateID: Int64?, clientID: Int64? = nil, hours: HoursPrefill? = nil)
+
+    /// The draft with this id, with the hours of a month put into it.
+    case fillDraft(Int64, hours: HoursPrefill)
 
     /// Faktury with the detail of the invoice with this id, in `year` when one is given (`AppModel.openInvoice`).
     case openInvoice(Int64, year: Int? = nil)
@@ -123,6 +126,20 @@ extension AppModel {
         choose(.newInvoice(templateID: nil, clientID: clientID))
     }
 
+    /// Opens the editor on a new invoice for the hours of a month, from the template with this id or blank for the
+    /// client with `clientID`, on Faktury. It is a new editor like any other new invoice, so the person is asked first
+    /// when there is something typed in the editor that is open (`pendingDiscard`).
+    func startNewInvoice(templateID: Int64?, clientID: Int64, hours: HoursPrefill) {
+        choose(.newInvoice(templateID: templateID, clientID: clientID, hours: hours))
+    }
+
+    /// Opens the editor on the draft with this id with the hours of a month put into it, on Faktury. It is a new
+    /// editor, even over the same draft, so the person is asked first when there is something typed in the editor that
+    /// is open (`pendingDiscard`).
+    func fillDraft(_ id: Int64, hours: HoursPrefill) {
+        choose(.fillDraft(id, hours: hours))
+    }
+
     /// Zrušit on the chooser: it closes, and the editor it was open over, if any, is there as it was. Does nothing
     /// while the chooser is not open.
     func cancelChooser() {
@@ -142,7 +159,7 @@ extension AppModel {
         let request = shownEditorRequest
         editorRequest = nil
         screen = .invoices
-        if case .edit(let id)? = request {
+        if case .edit(let id, _)? = request {
             pendingDetailInvoiceID = id
         }
     }
@@ -176,11 +193,10 @@ extension AppModel {
 
     private func perform(_ cause: DiscardCause) {
         switch cause {
-        case .newInvoice(let templateID, let clientID):
-            releaseEditor()
-            screen = .invoices
-            editorGeneration += 1
-            editorRequest = .new(templateID: templateID, clientID: clientID)
+        case .newInvoice(let templateID, let clientID, let hours):
+            openNewEditor(.new(templateID: templateID, clientID: clientID, hours: hours))
+        case .fillDraft(let id, let hours):
+            openNewEditor(.edit(id, hours: hours))
         case .openInvoice(let id, let year):
             if let year {
                 selectYear(year)
@@ -195,5 +211,13 @@ extension AppModel {
             // The restore that asked goes on once the editor is gone (`AppModel.restoreWhileOpen`).
             editorRequest = nil
         }
+    }
+
+    /// Shows Faktury with an editor made anew for `request`, whatever the editor was open on before.
+    private func openNewEditor(_ request: EditorRequest) {
+        releaseEditor()
+        screen = .invoices
+        editorGeneration += 1
+        editorRequest = request
     }
 }
