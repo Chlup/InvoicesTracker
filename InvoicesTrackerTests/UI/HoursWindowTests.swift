@@ -10,6 +10,10 @@ import Testing
 ///   of the app alone.
 /// - Leaving the screen ends the editing of every field and saves what was typed.
 /// - A load that fails leaves the row of months, so that another month can be chosen.
+/// - The result card shows the hours of the month, the pay, the tiles, the further hours and the invoice buttons. The
+///   further hours and the rate are typed and stay with their month, the menu chooses a template, and a button opens
+///   the invoice with the hours or says why it cannot.
+/// - The page fits the least window and a large one, also with the widest sidebar.
 ///
 /// The controls are found by what VoiceOver reads them as, and pressed as VoiceOver presses them. In every expected
 /// string `\u{00A0}` is the no-break space.
@@ -257,7 +261,360 @@ struct HoursWindowTests {
         }
     }
 
+    // MARK: The result card
+
+    @Test func theCardShowsTheHoursThePayAndTheTiles() async throws {
+        try await EditorFixture.with { f in
+            try await f.database.saveWork(
+                pay: [],
+                days: [
+                    WorkDayChange(day: civilDate("2026-10-01"), hours: 2),
+                    WorkDayChange(day: civilDate("2026-10-07"), hours: -4),
+                ], months: [])
+            await f.app.didWrite()
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    try await expectContainers(
+                        ["Kolik hodin fakturovat", "Odměna za měsíc", "Další hodiny"], in: window, "Hodiny")
+                    for reading in [
+                        "K fakturaci za říjen 2026, 174\u{00A0}h, ", "Pracovní doba, 176\u{00A0}h, 22",
+                        "Přesčasy, +2\u{00A0}h, 1\u{00A0}den",
+                        "Neodpracováno, \u{2212}4\u{00A0}h, 1\u{00A0}den",
+                    ] {
+                        try await waitUntil { frameOfText(startingWith: reading, in: window) != nil }
+                    }
+                    #expect(hourField(labelled: "Další hodiny", in: window)?.stringValue == "0")
+                    #expect(accessibilityButton(labelled: "Ubrat hodinu z dalších hodin", in: window) != nil)
+                    #expect(accessibilityButton(labelled: "Přidat hodinu k dalším hodinám", in: window) != nil)
+                    #expect(showsText("nepatří k žádnému dni", in: window))
+                }
+            }
+        }
+    }
+
+    @Test func theFurtherHoursAreTypedAndStepped() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                // A model that would save by itself only long after the test is over.
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        try await waitUntil { hourField(labelled: "Další hodiny", in: window) != nil }
+                        let field = try #require(hourField(labelled: "Další hodiny", in: window))
+                        let minus = "Ubrat hodinu z dalších hodin"
+                        let plus = "Přidat hodinu k dalším hodinám"
+                        #expect(accessibilityButton(labelled: minus, in: window)?.isAccessibilityEnabled?() == false)
+                        let total = model.data?.pay.amount
+
+                        try type("12", into: field, in: window)
+
+                        try await waitUntil {
+                            frameOfText(startingWith: "K fakturaci za říjen 2026, 188\u{00A0}h, ", in: window) != nil
+                        }
+                        #expect(model.data?.pay.amount != total)
+                        #expect(showsText(model.data?.pay.amount ?? "", in: window))
+                        #expect(field.currentEditor() != nil)
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 0)
+
+                        #expect(window.makeFirstResponder(nil))
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 12)
+
+                        try press(plus, in: window)
+                        try await waitUntil { field.stringValue == "13" }
+                        try press(minus, in: window)
+                        try press(minus, in: window)
+                        try await waitUntil { field.stringValue == "11" }
+                        #expect(accessibilityButton(labelled: minus, in: window)?.isAccessibilityEnabled?() == true)
+                        for _ in 0..<11 {
+                            try press(minus, in: window)
+                        }
+                        try await waitUntil { field.stringValue == "0" }
+                        try await waitUntil {
+                            accessibilityButton(labelled: minus, in: window)?.isAccessibilityEnabled?() == false
+                        }
+
+                        try type("12,5", into: field, in: window)
+
+                        let hint = "Zapisují se jen celé hodiny, počítá se 12\u{00A0}h."
+                        try await waitUntil { showsText(hint, in: window) }
+                        #expect(field.stringValue == "12,5")
+                        #expect(window.makeFirstResponder(nil))
+                        try await waitUntil { field.stringValue == "12" }
+                        try await waitUntil { !showsText(hint, in: window) }
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 12)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The focus is still in the field when another month is chosen, so the field, which SwiftUI asks for its text as
+    /// its editing ends, must not hand the text of one month to another.
+    @Test func whatIsTypedStaysWithItsMonth() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                try await f.database.saveWork(
+                    pay: [
+                        WorkPay(
+                            month: YearMonth(of: civilDate("2026-09-01")), clientID: f.bravoID,
+                            templateID: f.dollarTemplate.id, currency: .usd, rateMinor: 6_000)
+                    ], days: [], months: [])
+                await f.app.didWrite()
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        try await waitUntil { hourField(labelled: "Další hodiny", in: window) != nil }
+                        let extra = try #require(hourField(labelled: "Další hodiny", in: window))
+                        try type("12", into: extra, in: window)
+
+                        try press("Září 2026", in: window)
+
+                        try await waitUntil { model.data?.calendar.heading == "Září 2026" }
+                        try await layOut(window)
+                        try await waitUntil {
+                            hourField(labelled: "Další hodiny", in: window)?.stringValue == "0"
+                        }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(hourField(labelled: "Další hodiny", in: window)?.stringValue == "0")
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 12)
+                        #expect(try await storedExtraHours(f, month: "2026-09") == 0)
+
+                        try press("Říjen 2026", in: window)
+                        try await waitUntil { model.data?.calendar.heading == "Říjen 2026" }
+                        try await layOut(window)
+                        let rateLabel = "Hodinová sazba bez DPH"
+                        try await waitUntil { textField(labelled: rateLabel, in: window)?.stringValue == "60,00" }
+                        let rate = try #require(textField(labelled: rateLabel, in: window))
+                        try type("80", into: rate, in: window)
+
+                        try press("Září 2026", in: window)
+
+                        try await waitUntil { model.data?.calendar.heading == "Září 2026" }
+                        try await layOut(window)
+                        try await waitUntil { textField(labelled: rateLabel, in: window)?.stringValue == "60,00" }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(textField(labelled: rateLabel, in: window)?.stringValue == "60,00")
+                        #expect(try await storedRate(f, month: "2026-10") == 8_000)
+                        #expect(try await storedRate(f, month: "2026-09") == 6_000)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aTypedRateChangesTheTotalAndIsSaved() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        let label = "Hodinová sazba bez DPH"
+                        try await waitUntil { textField(labelled: label, in: window) != nil }
+                        let field = try #require(textField(labelled: label, in: window))
+                        #expect(field.stringValue == "70,00")
+
+                        try type("1", into: field, in: window)
+                        // 176 hours at 1, 11, 115 and 1150,5 USD.
+                        for (key, total) in [
+                            ("", "176,00"), ("1", "1\u{00A0}936,00"), ("5", "20\u{00A0}240,00"),
+                            ("0,5", "202\u{00A0}488,00"),
+                        ] {
+                            if !key.isEmpty {
+                                try append(key, to: field)
+                            }
+                            let amount = total + "\u{00A0}USD"
+                            try await waitUntil { model.data?.pay.amount == amount }
+                            try await waitUntil { showsText(amount, in: window) }
+                        }
+                        #expect(field.currentEditor() != nil)
+                        #expect(try await storedRate(f, month: "2026-10") == 0)
+
+                        #expect(window.makeFirstResponder(nil))
+
+                        try await waitUntil { field.stringValue == "1\u{00A0}150,50" }
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedRate(f, month: "2026-10") == 115_050)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theMenuChoosesATemplate() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                let model = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    let button = "Šablona faktury: Software development"
+                    try await waitUntil { accessibilityButton(labelled: button, in: window) != nil }
+
+                    try press(button, in: window)
+
+                    try await waitUntil { templateMenu(of: window) != nil }
+                    let menu = try #require(templateMenu(of: window))
+                    try await expectContainers(["Šablona faktury"], in: menu, "the menu")
+                    for (name, isChosen) in [
+                        ("Software development", true), ("Služby pro Alfa", false),
+                        ("Cetus Data s.r.o. (bez šablony)", false),
+                    ] {
+                        let choice = try #require(accessibilityButton(labelled: name, in: menu), "\(name)")
+                        #expect((choice.isAccessibilitySelected?() == true) == isChosen, "\(name)")
+                    }
+
+                    try press("Služby pro Alfa", in: menu)
+
+                    try await waitUntil { !menu.isVisible }
+                    try await waitUntil {
+                        accessibilityButton(labelled: "Šablona faktury: Služby pro Alfa", in: window) != nil
+                    }
+                    try await waitUntil {
+                        textField(labelled: "Hodinová sazba bez DPH", in: window)?.stringValue == "600,00"
+                    }
+                    #expect(model.data?.pay.rateUnit == "Kč/h")
+                    #expect(showsText("Kč/h", in: window))
+                    try await waitUntil { !model.hasUnsavedInput }
+                    #expect(try await storedRate(f, month: "2026-10") == 60_000)
+                }
+            }
+        }
+    }
+
+    @Test func theButtonOpensThePrefilledInvoice() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    try await waitUntil { accessibilityButton(labelled: "Vytvořit fakturu", in: window) != nil }
+
+                    try press("Vytvořit fakturu", in: window)
+
+                    try await waitUntil { window.title == "Nová faktura" }
+                    #expect(f.app.screen == .invoices)
+                    try await waitUntil { f.app.editor != nil }
+                    let editor = try #require(f.app.editor)
+                    #expect(editor.items.map(\.quantityText) == ["176"])
+                    #expect(editor.items.map(\.unitPriceText) == ["70,00"])
+                    #expect(editor.clientID == f.bravoID)
+                }
+            }
+        }
+    }
+
+    @Test func aDisabledButtonSaysWhy() async throws {
+        try await EditorFixture.with { f in
+            try await f.database.saveWork(
+                pay: [
+                    WorkPay(
+                        month: YearMonth(of: civilDate("2026-10-01")), clientID: f.cetusID, templateID: nil,
+                        currency: .czk, rateMinor: nil)
+                ], days: [], months: [])
+            await f.app.didWrite()
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    try await waitUntil { accessibilityButton(labelled: "Vytvořit fakturu", in: window) != nil }
+                    #expect(
+                        accessibilityButton(labelled: "Vytvořit fakturu", in: window)?.isAccessibilityEnabled?()
+                            == false)
+                    #expect(showsText("Nejdřív zadejte hodinovou sazbu.", in: window))
+                    #expect(showsText("zadejte sazbu", in: window))
+                    #expect(showsText("—", in: window))
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [AppWindowSize.minimum, AppWindowSize.large])
+    func thePageFitsTheWindow(size: CGSize) async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: size) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await expectSettled(window) { windowLayoutProblems(in: window) + viewsOutside(window) }
+                widenSidebar(of: window)
+                try await expectSettled(window) { windowLayoutProblems(in: window) + viewsOutside(window) }
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// Shows Hodiny in `window`, which is made the key window as a person's click makes it, once its model has loaded,
+    /// and gives the model.
+    private func showHours(of app: AppModel, in window: NSWindow) async throws -> HoursModel {
+        window.makeKeyAndOrderFront(nil)
+        app.screen = .hours
+        try await waitUntil { window.title == "Hodiny" }
+        try await waitUntil { app.hoursModel.data != nil }
+        try await layOut(window)
+        return app.hoursModel
+    }
+
+    /// Presses the button that VoiceOver reads under `label` in `window`, as VoiceOver presses it.
+    private func press(_ label: String, in window: NSWindow) throws {
+        let button = try #require(accessibilityButton(labelled: label, in: window), "No button \(label)")
+        _ = button.accessibilityPerformPress?()
+    }
+
+    /// The field of hours that VoiceOver reads under `label` in `window`, or nil. Its field has no bezel of AppKit, so
+    /// VoiceOver frames its text a little narrower than the field, and `textField(labelled:in:)` would not find it:
+    /// the field is the one that has its middle there.
+    private func hourField(labelled label: String, in window: NSWindow) -> NSTextField? {
+        guard let content = window.contentView,
+            let element = accessibilityElement(role: .textField, labelled: label, in: window),
+            let frame = element.accessibilityFrame?()
+        else {
+            return nil
+        }
+        return editableTextFields(in: content).first { field in
+            let onScreen = window.convertToScreen(frameInWindow(field))
+            return (onScreen.midX - frame.midX).magnitude < 0.5 && (onScreen.midY - frame.midY).magnitude < 0.5
+        }
+    }
+
+    /// Types `text` into `field` as a person does: the field takes the focus and its text is replaced, and the change
+    /// reaches the binding as the keys do.
+    private func type(_ text: String, into field: NSTextField, in window: NSWindow) throws {
+        #expect(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+
+    /// Types `text` after what `field`, which has the focus, holds.
+    private func append(_ text: String, to field: NSTextField) throws {
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+
+    /// The stored further hours of `month`, such as "2026-10", or 0 without a row.
+    private func storedExtraHours(_ fixture: EditorFixture, month: String) async throws -> Int64 {
+        try await fixture.database.integer(
+            "SELECT coalesce(max(hours), 0) FROM work_extra WHERE month = ?", [.text(month)])
+    }
+
+    /// The stored rate of the row of `month`, such as "2026-10", or 0 without a row.
+    private func storedRate(_ fixture: EditorFixture, month: String) async throws -> Int64 {
+        try await fixture.database.integer(
+            "SELECT coalesce(max(rate_minor), 0) FROM work_pay WHERE month = ?", [.text(month)])
+    }
+
+    /// The popover of the menu of the templates over `window`. Nil while it is closed.
+    private func templateMenu(of window: NSWindow) -> NSWindow? {
+        (window.childWindows ?? []).first { child in
+            child.isVisible && accessibilityButton(labelled: "Služby pro Alfa", in: child) != nil
+        }
+    }
 
     /// The link that goes back to the current month, or nil while `window` offers none.
     private func returnLink(in window: NSWindow) -> AnyObject? {

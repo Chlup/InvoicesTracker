@@ -10,7 +10,8 @@ private nonisolated enum HoursScreenMetrics {
 }
 
 /// Hodiny: how many hours of a month to bill and what they come to. From the top: the row of the months of the shown
-/// year, with the link back to the current month while another one is shown, and the note on how the hours are counted.
+/// year, with the link back to the current month while another one is shown, the result card (`HoursResultCard`) and
+/// the note on how the hours are counted.
 /// The title and the line under it are the shell's. The texts are the builder's (`HoursBuilder`) and `HoursText`'s; a
 /// load that fails shows its line in place of the page under the row of months, so that another month can be chosen.
 ///
@@ -69,6 +70,7 @@ struct HoursScreen: View {
     @ViewBuilder
     private func content(of model: HoursModel) -> some View {
         if let data = model.data {
+            HoursResultCard(data: data, model: model)
             Note(.info, text: data.note)
         } else if let errorText = model.errorText {
             Text(verbatim: errorText)

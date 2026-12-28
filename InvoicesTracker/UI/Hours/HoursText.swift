@@ -68,6 +68,11 @@ nonisolated enum HoursText {
     /// The label over the menu of templates, also the name VoiceOver reads for its button and for the menu.
     static let templateLabel = "Šablona faktury"
 
+    /// The name VoiceOver reads for the button of the menu that shows `title`.
+    static func templateButtonName(_ title: String) -> String {
+        templateLabel + ": " + title
+    }
+
     /// What the button of the menu shows without a client, when the menu has no entry.
     static let noTemplate = "Žádná šablona"
 
@@ -200,6 +205,9 @@ nonisolated enum HoursText {
         + "nepracujete, zapište u nich celý den volna. Hodiny i sazba se ukládají hned."
 
     // MARK: Numbers
+
+    /// The unit that stands after a field of hours.
+    static let hourUnit = "h"
 
     /// "178 h" and "−6 h".
     static func hours(_ hours: Int) -> String {
