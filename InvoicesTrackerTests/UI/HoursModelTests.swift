@@ -836,7 +836,7 @@ struct HoursModelTests {
 
             switch end {
             case .aPause:
-                try await pause(delay, ending: start.savesBetweenTheKeys ? 1 : 2)
+                try await pause(delay, ending: 1)
                 try await waitUntil { model.data?.pay.rateError == HoursText.rateRefused }
                 #expect(model.data?.pay.rateText == "9x")
                 #expect(model.data?.pay.amount == before)
@@ -915,7 +915,7 @@ struct HoursModelTests {
 
             #expect(model.errorText == HoursModel.loadFailureText)
             try await waitUntil { !model.hasUnsavedInput }
-            let rate = try await f.database.integer("SELECT rate_minor FROM work_pay")
+            let rate = try await f.database.integer("SELECT coalesce(max(rate_minor), 0) FROM work_pay")
             #expect(rate == 7_000)
         }
     }
@@ -1007,7 +1007,7 @@ struct HoursModelTests {
             let model = await loadedModel(of: f, delay: delay)
             model.typeRate("9")
             model.typeRate("9x")
-            try await pause(delay, ending: 2)
+            try await pause(delay, ending: 1)
             try await waitUntil { model.data?.pay.rateError != nil }
 
             model.typeRate("800")
@@ -1049,6 +1049,363 @@ struct HoursModelTests {
             let kept = try await stored(october, in: f)
             #expect(kept.pay == [dollarPay(october, in: f)])
             #expect(kept.deviations == [civilDate("2026-10-17"): 2])
+        }
+    }
+
+    // MARK: Hours changed while a rate is typed
+
+    /// The field whose hours change while the rate is typed.
+    enum HoursField: CaseIterable {
+        case ofTheDay, further
+
+        /// Adds two hours in `model`, by the buttons of the field.
+        @MainActor
+        func addTwoHours(to model: HoursModel) {
+            switch self {
+            case .ofTheDay: model.changeDeviation(by: 2)
+            case .further: model.changeExtraHours(by: 2)
+            }
+        }
+
+        /// The hours `source` has of the field, the day being the selected 17. 10. 2026.
+        func hours(in source: HoursSource) -> Int {
+            switch self {
+            case .ofTheDay: source.deviations[civilDate("2026-10-17")] ?? 0
+            case .further: source.extraHours
+            }
+        }
+    }
+
+    /// Types "9" as the rate and lets a pause of the typing store it.
+    private func storeNine(in model: HoursModel, delay: ManualDelay, of f: EditorFixture) async throws {
+        model.typeRate("9")
+        try await pause(delay, ending: 1)
+        try await waitUntil { !model.hasUnsavedInput }
+        #expect(try await stored(october, in: f).pay.map(\.rateMinor) == [900])
+    }
+
+    /// Gives the dollar template of `f` the price `price`, zero being no rate.
+    private func setPrice(_ price: Int64, in f: EditorFixture) async throws {
+        var template = f.dollarTemplate
+        template.items[0].unitPriceMinor = price
+        try await f.database.saveTemplate(template)
+    }
+
+    /// The first hours of a month fix the rate it had before the edit, although the field was empty as they came.
+    @Test(arguments: HoursField.allCases, [false, true])
+    func hoursBesideAnEmptiedRateThatBecomesNoneFixTheRate(field: HoursField, isNineStored: Bool) async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            if isNineStored {
+                try await storeNine(in: model, delay: delay, of: f)
+            }
+            model.typeRate("")
+            model.typeRate("a")
+
+            field.addTwoHours(to: model)
+            #expect(model.data?.pay.amount == "—")
+            model.endRateEditing()
+
+            #expect(model.data?.pay.rateText == "70,00")
+            await model.saveNow()
+            let kept = try await stored(october, in: f)
+            #expect(field.hours(in: kept) == 2)
+            #expect(kept.pay == [dollarPay(october, in: f)])
+            try await setPrice(9_000, in: f)
+            await model.load()
+            #expect(model.data?.pay.amount == "12\u{00A0}460,00\u{00A0}USD")
+        }
+    }
+
+    /// Hours fix no rate in a month that had none before the edit. Only a beginning that was stored leaves a row.
+    @Test(arguments: HoursField.allCases, [false, true])
+    func hoursBesideNoRateInAMonthWithoutARateFixNone(field: HoursField, isNineStored: Bool) async throws {
+        try await EditorFixture.with { f in
+            try await setPrice(0, in: f)
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            #expect(model.data?.pay.rateText == "")
+            if isNineStored {
+                try await storeNine(in: model, delay: delay, of: f)
+            }
+            model.typeRate("9")
+            model.typeRate("9x")
+
+            field.addTwoHours(to: model)
+            #expect(model.data?.pay.amount == "1\u{00A0}602,00\u{00A0}USD")
+            model.endRateEditing()
+
+            #expect(model.data?.pay.amount == "—")
+            await model.saveNow()
+            let kept = try await stored(october, in: f)
+            #expect(field.hours(in: kept) == 2)
+            #expect(kept.pay == (isNineStored ? [dollarPay(october, rate: nil, in: f)] : []))
+            try await setPrice(9_000, in: f)
+            await model.load()
+            #expect(model.data?.pay.rateText == (isNineStored ? "" : "90,00"))
+        }
+    }
+
+    /// A save of a beginning fails after the text has become none and hours were changed. The month has the rate before
+    /// the edit again, and so has what is saved next.
+    @Test(.hangGuard, arguments: HoursField.allCases, [false, true])
+    func hoursDoNotKeepABeginningWhoseSaveFails(field: HoursField, isNineStored: Bool) async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            if isNineStored {
+                try await storeNine(in: model, delay: delay, of: f)
+            }
+            try await refuseWrites(to: "work_pay", in: f.database)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.typeRate(isNineStored ? "95" : "9")
+            let save = Task.immediate { await model.saveNow() }
+            model.typeRate(isNineStored ? "95x" : "9x")
+            field.addTwoHours(to: model)
+
+            hold.end()
+            await save.value
+
+            #expect(model.data?.saveFailure == HoursText.saveFailed)
+            #expect(model.data?.pay.rateText == "70,00")
+            #expect(model.data?.pay.amount == "12\u{00A0}460,00\u{00A0}USD")
+            try await acceptWrites(in: f.database)
+            await model.saveNow()
+            #expect(model.data?.pay.amount == "12\u{00A0}460,00\u{00A0}USD")
+            let kept = try await stored(october, in: f)
+            #expect(field.hours(in: kept) == 2)
+            #expect(kept.pay == [dollarPay(october, in: f)])
+        }
+    }
+
+    /// Hours changed while the first rate of a month is being saved do not keep it when that save fails, whether its
+    /// text is still a rate by then or not: the month has none, and no row of pay.
+    @Test(.hangGuard, arguments: HoursField.allCases, [false, true])
+    func hoursDoNotKeepAFirstRateWhoseSaveFails(field: HoursField, isNoneByThen: Bool) async throws {
+        try await EditorFixture.with { f in
+            try await setPrice(0, in: f)
+            let model = await loadedModel(of: f, delay: ManualDelay())
+            try await refuseWrites(to: "work_pay", in: f.database)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.typeRate("9")
+            let save = Task.immediate { await model.saveNow() }
+            if isNoneByThen {
+                model.typeRate("9x")
+            }
+            field.addTwoHours(to: model)
+
+            hold.end()
+            await save.value
+
+            #expect(model.data?.saveFailure == HoursText.saveFailed)
+            #expect(model.data?.pay.rateText == "")
+            #expect(model.data?.pay.amount == "—")
+            try await acceptWrites(in: f.database)
+            await model.saveNow()
+            let kept = try await stored(october, in: f)
+            #expect(field.hours(in: kept) == 2)
+            #expect(kept.pay.isEmpty)
+        }
+    }
+
+    /// Hours changed while a rate is typed are billed by the new rate, which is the one row of pay there is.
+    @Test(arguments: HoursField.allCases, [false, true])
+    func hoursBesideANewRateAreBilledByIt(field: HoursField, isNineStored: Bool) async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            if isNineStored {
+                try await storeNine(in: model, delay: delay, of: f)
+            }
+            model.typeRate("8")
+            field.addTwoHours(to: model)
+            model.typeRate("80")
+
+            model.endRateEditing()
+            await model.saveNow()
+
+            #expect(model.data?.pay.amount == "14\u{00A0}240,00\u{00A0}USD")
+            let kept = try await stored(october, in: f)
+            #expect(field.hours(in: kept) == 2)
+            #expect(kept.pay == [dollarPay(october, rate: 8_000, in: f)])
+        }
+    }
+
+    /// The typing of the rate has a wait of its own. Its end stores the hours that wait as well, in one save.
+    @Test func aPauseStoresTheRateWithTheHoursBesideIt() async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            let version = f.app.reloadKey.dataVersion
+            model.setDeviation(2)
+            try await waitUntil { delay.armed == 1 }
+            model.typeRate("80")
+            try await waitUntil { delay.armed == 2 }
+
+            // The wait that started last is that of the rate.
+            #expect(delay.fire())
+            try await waitUntil { !model.hasUnsavedInput }
+
+            try await waitUntil { delay.armed == 0 }
+            #expect(f.app.reloadKey.dataVersion == version + 1)
+            #expect(model.data?.pay.rateText == "80")
+            let kept = try await stored(october, in: f)
+            #expect(kept.deviations == [civilDate("2026-10-17"): 2])
+            #expect(kept.pay == [dollarPay(october, rate: 8_000, in: f)])
+        }
+    }
+
+    /// A rate that could not be saved goes from its field, unless another one was typed since, which is saved next.
+    @Test(.hangGuard, arguments: [false, true])
+    func aRateWhoseSaveFailsGoesUnlessAnotherWasTyped(isTypedSince: Bool) async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            try await refuseWrites(to: "work_pay", in: f.database)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.typeRate("80")
+            let save = Task.immediate { await model.saveNow() }
+            if isTypedSince {
+                model.typeRate("90")
+            }
+
+            hold.end()
+            await save.value
+
+            #expect(model.data?.saveFailure == HoursText.saveFailed)
+            #expect(model.data?.pay.rateText == (isTypedSince ? "90" : "70,00"))
+            #expect(model.hasUnsavedInput == isTypedSince)
+            try await acceptWrites(in: f.database)
+            await model.saveNow()
+            let kept = try await stored(october, in: f).pay
+            #expect(kept == (isTypedSince ? [dollarPay(october, rate: 9_000, in: f)] : []))
+        }
+    }
+
+    /// "9" was stored, and the save of "95" fails once the text is "95x". The field shows the rate before the edit, and
+    /// it is saved in place of "9" without the person doing anything.
+    @Test(.hangGuard) func aStoredBeginningIsTakenBackWhenTheSaveOfTheNextOneFails() async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            try await storeNine(in: model, delay: delay, of: f)
+            try await refuseWrites(to: "work_pay", in: f.database)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.typeRate("95")
+            let save = Task.immediate { await model.saveNow() }
+            model.typeRate("95x")
+            hold.end()
+            await save.value
+            #expect(model.data?.pay.rateText == "70,00")
+            #expect(model.hasUnsavedInput)
+
+            try await acceptWrites(in: f.database)
+            try await pause(delay, ending: 1)
+            try await waitUntil { !model.hasUnsavedInput }
+
+            #expect(try await stored(october, in: f).pay == [dollarPay(october, in: f)])
+        }
+    }
+
+    /// A new price of the template holds in a month whose rate was typed over with a text that is none.
+    @Test func aNewPriceOfTheTemplateIsTakenBesideNoRate() async throws {
+        try await EditorFixture.with { f in
+            let model = await loadedModel(of: f, delay: ManualDelay())
+            model.typeRate("70,00x")
+            try await setPrice(9_000, in: f)
+            await model.load()
+            #expect(model.data?.pay.amount == "15\u{00A0}840,00\u{00A0}USD")
+
+            model.endRateEditing()
+            await model.saveNow()
+
+            #expect(model.data?.pay.rateText == "90,00")
+            let rowsOfPay = try await f.database.integer("SELECT count(*) FROM work_pay")
+            #expect(rowsOfPay == 0)
+        }
+    }
+
+    /// Hours are saved at once when their day is closed, also while a rate is being typed. The rate waits for the
+    /// typing to end, and the total does not jump.
+    @Test func hoursSavedWhileARateIsTypedLeaveItAlone() async throws {
+        try await EditorFixture.with { f in
+            let model = await loadedModel(of: f, delay: ManualDelay())
+            model.typeRate("1 150")
+            model.typeRate("1 150,")
+            model.setDeviation(2)
+
+            model.closeDay()
+            try await waitUntil { !model.hasUnsavedInput }
+
+            #expect(model.data?.pay.amount == "204\u{00A0}700,00\u{00A0}USD")
+            #expect(model.data?.pay.rateError == nil)
+            let saved = try await stored(october, in: f)
+            #expect(saved.deviations == [civilDate("2026-10-17"): 2])
+            #expect(saved.pay == [dollarPay(october, in: f)])
+            model.typeRate("1 150,5")
+            model.endRateEditing()
+            await model.saveNow()
+            #expect(try await stored(october, in: f).pay == [dollarPay(october, rate: 115_050, in: f)])
+        }
+    }
+
+    /// The typing pauses while hours are being saved, and goes on before the rate could be: it was never stored.
+    @Test(.hangGuard) func aBeginningThatWaitedForAnotherSaveLeavesNoRow() async throws {
+        try await EditorFixture.with { f in
+            try await setPrice(0, in: f)
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.setDeviation(2)
+            let save = Task.immediate { await model.saveNow() }
+            model.typeRate("9")
+            try await pause(delay, ending: 1)
+            await letWaitingJobsRun()
+            model.typeRate("9x")
+
+            hold.end()
+            await save.value
+            await letWaitingJobsRun()
+            #expect(model.data?.pay.amount == "1\u{00A0}602,00\u{00A0}USD")
+            model.endRateEditing()
+            await model.saveNow()
+
+            let rowsOfPay = try await f.database.integer("SELECT count(*) FROM work_pay")
+            #expect(rowsOfPay == 0)
+        }
+    }
+
+    /// The message of a save that failed is about the hours, and goes only when the person does something.
+    @Test(.hangGuard) func aRateTakenBackLeavesTheMessageOfAFailedSave() async throws {
+        try await EditorFixture.with { f in
+            let delay = ManualDelay()
+            let model = await loadedModel(of: f, delay: delay)
+            try await storeNine(in: model, delay: delay, of: f)
+            try await refuseWrites(to: "work_day", in: f.database)
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            model.setDeviation(2)
+            let save = Task.immediate { await model.saveNow() }
+            model.typeRate("9x")
+            hold.end()
+            await save.value
+            #expect(model.data?.saveFailure == HoursText.saveFailed)
+
+            try await pause(delay, ending: 1)
+            try await waitUntil { !model.hasUnsavedInput }
+
+            #expect(model.data?.pay.rateError == HoursText.rateRefused)
+            #expect(model.data?.saveFailure == HoursText.saveFailed)
+            #expect(try await stored(october, in: f).pay == [dollarPay(october, in: f)])
+            // The next rate that is typed takes it away.
+            model.typeRate("80")
+            #expect(model.data?.saveFailure == nil)
         }
     }
 
@@ -1424,6 +1781,36 @@ struct HoursModelTests {
         #expect(try await storedHours(of: app) == [2, 0])
     }
 
+    /// A rate that is still being typed when its data is replaced is dropped as the hours are.
+    @Test(arguments: [false, true])
+    func aRateTypedOnReplacedDataIsNeverWrittenIntoTheDataOpenNow(loadingFirst: Bool) async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeSettingsApp(in: directory)
+        _ = try await #require(app.database).saveClient(Client(name: "Alfa s.r.o.", currency: .czk))
+        await app.didWriteAndBackUp()
+        let backup = try #require(try app.backups.localBackups().first)
+        let model = HoursModel(app: app, saveDelay: .milliseconds(500), wait: ManualDelay().wait)
+        await model.load()
+        model.typeRate("9")
+
+        _ = try await app.restoreWhileOpen(from: backup.url, recoveryCode: nil)
+
+        #expect(model.hasUnsavedInput)
+        if loadingFirst {
+            await model.load()
+            #expect(!model.hasUnsavedInput)
+            #expect(model.data?.pay.rateText == "")
+        }
+        await model.saveNow()
+        #expect(!model.hasUnsavedInput)
+        let database = try #require(app.database)
+        let clients = try await database.integer("SELECT count(*) FROM client")
+        let rowsOfPay = try await database.integer("SELECT count(*) FROM work_pay")
+        #expect(clients == 1)
+        #expect(rowsOfPay == 0)
+    }
+
     /// A save that runs when a restore closes its data cannot be written. The hours were typed on the data that was
     /// replaced, so the screen says nothing of a failure and the data open now has none of them.
     @Test(.hangGuard, arguments: [true, false])
@@ -1485,6 +1872,31 @@ struct HoursModelTests {
             await f.app.openEditor()
             #expect(f.app.editor?.items.map(\.quantityText) == ["178"])
             #expect(f.app.editor?.items.map(\.unitPriceText) == ["70,00"])
+        }
+    }
+
+    /// What is typed as the rate between the click and the end of the load: the invoice has the rate the month has
+    /// then, which is the one before the edit when the text is none.
+    @Test(.hangGuard, arguments: [(["9", "9x"], Int64(7_000)), (["8", "80"], Int64(8_000))])
+    func aRateTypedAfterTheClickReachesTheInvoiceOnlyWhenItIsOne(texts: [String], rate: Int64) async throws {
+        try await EditorFixture.with { f in
+            let model = await loadedModel(of: f, delay: ManualDelay())
+            let hold = DatabaseHold(f.database)
+            defer { hold.end() }
+            let action = Task.immediate { await model.act(.create) }
+            for text in texts {
+                model.typeRate(text)
+            }
+
+            hold.end()
+            await action.value
+
+            let hours = HoursPrefill(month: october, hours: 176, rateMinor: rate, currency: .usd)
+            #expect(
+                f.app.editorRequest
+                    == .new(templateID: f.dollarTemplate.id, clientID: f.bravoID, hours: hours))
+            let amount = rate == 7_000 ? "12\u{00A0}320,00\u{00A0}USD" : "14\u{00A0}080,00\u{00A0}USD"
+            #expect(model.data?.pay.amount == amount)
         }
     }
 
