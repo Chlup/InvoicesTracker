@@ -363,8 +363,9 @@ final class AppModel {
     /// over one.
     private(set) var requestBeforeChooser: EditorRequest?
 
-    /// How many new invoices the editor was asked for (`startNewInvoice(templateID:)`). A new invoice is a new editor,
-    /// even when it asks for what the editor under the chooser asked for.
+    /// How many times an editor was asked to be made anew: for a new invoice (`startNewInvoice(templateID:)`) and for a
+    /// draft to fill with the hours of a month (`fillDraft(_:hours:)`). Each gets a new editor, even when it asks for
+    /// what the editor that is open was made for.
     var editorGeneration = 0
 
     /// The editor of the invoice that `shownEditorRequest` asks for, once it has been read (`openEditor()`). The app

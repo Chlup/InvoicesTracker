@@ -15,9 +15,19 @@ extension InvoiceEditorModel {
         if let editing, editing.status != .draft {
             return editing.payment == nil ? "Vystavená faktura" : "Uhrazená faktura"
         }
-        let kind = editing == nil ? template.map { "Ze šablony \($0.name)" } ?? "Prázdná faktura" : "Koncept"
         guard let filledMonth else { return kind }
         return kind + " · hodiny za " + CzechFormat.monthYear(filledMonth)
+    }
+
+    /// What a new invoice starts from, "Ze šablony <name>" or "Prázdná faktura", and "Koncept" for a draft.
+    private var kind: String {
+        if editing != nil {
+            return "Koncept"
+        }
+        if let template {
+            return "Ze šablony \(template.name)"
+        }
+        return "Prázdná faktura"
     }
 
     /// The name on the bar of a new invoice, "Šablona <name>" with "Vybrat jinou"; nil for an invoice that exists.

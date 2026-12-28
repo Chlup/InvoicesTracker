@@ -14,11 +14,17 @@ struct InvoiceEditorHoursTests {
         InvoiceFonts.register()
     }
 
-    /// 178 hours of September 2026 at 74,00.
-    private let september = HoursPrefill(month: YearMonth(of: civilDate("2026-09-01")), hours: 178, rateMinor: 7_400)
+    /// 178 hours of September 2026 at 74,00 USD.
+    private let september = HoursPrefill(
+        month: YearMonth(of: civilDate("2026-09-01")), hours: 178, rateMinor: 7_400, currency: .usd)
 
-    /// 178 hours of October 2026 at 740,00.
-    private let october = HoursPrefill(month: YearMonth(of: civilDate("2026-10-01")), hours: 178, rateMinor: 74_000)
+    /// 178 hours of September 2026 at 74,00 Kč.
+    private let septemberInCrowns = HoursPrefill(
+        month: YearMonth(of: civilDate("2026-09-01")), hours: 178, rateMinor: 7_400, currency: .czk)
+
+    /// 178 hours of October 2026 at 740,00 Kč.
+    private let october = HoursPrefill(
+        month: YearMonth(of: civilDate("2026-10-01")), hours: 178, rateMinor: 74_000, currency: .czk)
 
     /// Stores a draft for Cetus of October 2026 with a note and the lines given.
     private func storeDraft(
@@ -69,7 +75,7 @@ struct InvoiceEditorHoursTests {
 
     @Test func onlyTheFirstLineInHoursOfATemplateIsFilled() async throws {
         try await EditorFixture.with { f in
-            f.app.startNewInvoice(templateID: f.crownTemplate.id, clientID: f.alfaID, hours: september)
+            f.app.startNewInvoice(templateID: f.crownTemplate.id, clientID: f.alfaID, hours: septemberInCrowns)
 
             let model = try await openedEditor(f)
 
@@ -97,7 +103,7 @@ struct InvoiceEditorHoursTests {
             #expect(english.subtitle == "Prázdná faktura · hodiny za září 2026")
             #expect(english.hasChanges == false)
 
-            f.app.startNewInvoice(templateID: nil, clientID: f.cetusID, hours: september)
+            f.app.startNewInvoice(templateID: nil, clientID: f.cetusID, hours: septemberInCrowns)
             let czech = try await openedEditor(f)
 
             #expect(czech.clientID == f.cetusID)
@@ -137,6 +143,91 @@ struct InvoiceEditorHoursTests {
             #expect(ordinary.items.map(\.quantityText) == ["172"])
             #expect(ordinary.duzp == civilDate("2026-10-31"))
             #expect(ordinary.subtitle == "Ze šablony Software development")
+        }
+    }
+
+    @Test func aTemplateThatLostItsLineInHoursStartsABlankInvoiceForTheClient() async throws {
+        try await EditorFixture.with { f in
+            f.app.startNewInvoice(templateID: f.dollarTemplate.id, clientID: f.bravoID, hours: september)
+            var changed = f.dollarTemplate
+            changed.items = [
+                TemplateItem(description: "Licence", quantity: decimal("1"), unit: "ks", unitPriceMinor: 5_000)
+            ]
+            try await f.database.saveTemplate(changed)
+
+            let model = try await openedEditor(f)
+
+            #expect(model.template == nil)
+            #expect(model.clientID == f.bravoID)
+            #expect(model.items.map(\.quantityText) == ["178"])
+            #expect(model.items.map(\.unit) == ["h"])
+            #expect(model.items.map(\.unitPriceText) == ["74,00"])
+            #expect(model.subtitle == "Prázdná faktura · hodiny za září 2026")
+            #expect(model.hasChanges == false)
+
+            // Without the hours of a month the template is used as it is.
+            f.app.startNewInvoice(templateID: f.dollarTemplate.id)
+            let ordinary = try await openedEditor(f)
+
+            #expect(ordinary.template?.id == f.dollarTemplate.id)
+            #expect(ordinary.items.map(\.unit) == ["ks"])
+        }
+    }
+
+    // MARK: A rate in another currency than the invoice
+
+    @Test func aRateInAnotherCurrencyThanTheClientNowHasIsNotWritten() async throws {
+        try await EditorFixture.with { f in
+            var bravo = try #require(try await f.database.client(id: f.bravoID))
+            bravo.currency = .czk
+            try await f.database.saveClient(bravo)
+
+            f.app.startNewInvoice(templateID: f.dollarTemplate.id, clientID: f.bravoID, hours: september)
+            let fromTemplate = try await openedEditor(f)
+
+            #expect(fromTemplate.currency == .czk)
+            #expect(fromTemplate.items.map(\.quantityText) == ["178"])
+            #expect(fromTemplate.items.map(\.unitPriceText) == ["70,00"])
+            #expect(fromTemplate.subtitle == "Ze šablony Software development · hodiny za září 2026")
+            #expect(fromTemplate.hasChanges == false)
+
+            f.app.startNewInvoice(templateID: nil, clientID: f.bravoID, hours: september)
+            let blank = try await openedEditor(f)
+
+            #expect(blank.items.map(\.quantityText) == ["178"])
+            #expect(blank.items.map(\.unitPriceText) == [""])
+        }
+    }
+
+    @Test func aDraftWhoseClientNowHasAnotherCurrencyKeepsItsPrice() async throws {
+        try await EditorFixture.with { f in
+            let draft = try await storeDraft(f)
+            var cetus = try #require(try await f.database.client(id: f.cetusID))
+            cetus.currency = .eur
+            try await f.database.saveClient(cetus)
+
+            f.app.fillDraft(draft.id, hours: october)
+            let model = try await openedEditor(f)
+
+            #expect(model.currency == .eur)
+            #expect(model.items.map(\.quantityText) == ["1", "178", "5"])
+            #expect(model.items.map(\.unitPriceText) == ["500,00", "600,00", "300,00"])
+            #expect(model.hasChanges)
+            #expect(model.subtitle == "Koncept · hodiny za říjen 2026")
+        }
+    }
+
+    @Test func aRateIsNotWrittenForTheClientThatStandsInForADeletedOne() async throws {
+        try await EditorFixture.with { f in
+            f.app.startNewInvoice(templateID: f.dollarTemplate.id, clientID: f.bravoID, hours: september)
+            try await deleteClientRow(f.bravoID, in: f.database)
+
+            let model = try await openedEditor(f)
+
+            #expect(model.clientID == f.alfaID)
+            #expect(model.currency == .czk)
+            #expect(model.items.map(\.quantityText) == ["178"])
+            #expect(model.items.map(\.unitPriceText) == [""])
         }
     }
 
@@ -199,7 +290,7 @@ struct InvoiceEditorHoursTests {
             #expect(filled.items[1].quantityText == "10")
 
             f.app.editorRequest = nil
-            f.app.startNewInvoice(templateID: nil, clientID: f.cetusID, hours: september)
+            f.app.startNewInvoice(templateID: nil, clientID: f.cetusID, hours: septemberInCrowns)
             let new = try await openedEditor(f)
             new.items[0].quantityText = "10"
 

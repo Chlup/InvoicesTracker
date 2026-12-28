@@ -9,4 +9,7 @@ nonisolated struct HoursPrefill: Hashable, Sendable {
 
     /// The price of one hour in minor units of the client's currency.
     var rateMinor: Int64
+
+    /// The currency the rate was entered in.
+    var currency: CurrencyCode
 }

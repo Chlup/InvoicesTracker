@@ -20,7 +20,8 @@ nonisolated enum DiscardCause: Hashable, Sendable {
     case restoreBackup
 }
 
-/// What the editor was made for: the request that is shown, and which new invoice it is.
+/// What the editor was made for: the request that is shown, and which of the editors made anew for it this is
+/// (`AppModel.editorGeneration`).
 nonisolated struct EditorKey: Equatable, Sendable {
     var request: EditorRequest?
     var generation: Int
