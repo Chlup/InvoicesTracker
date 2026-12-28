@@ -165,7 +165,7 @@ struct HoursResultCard: View {
             caption(HoursText.rateLabel)
             HStack(spacing: HoursResultMetrics.unitGap) {
                 FormTextField(
-                    HoursText.rateLabel, text: fieldText(data.pay.rateText, type: model.typeRate),
+                    HoursText.rateLabel, text: fieldText(data.pay.rateText, current: { $0.pay.rateText }, type: model.typeRate),
                     prompt: HoursText.ratePlaceholder, trailing: true
                 )
                 .font(Typography.bodySemibold)
@@ -249,7 +249,8 @@ struct HoursResultCard: View {
         return VStack(alignment: .leading, spacing: HoursResultMetrics.extraHoursGap) {
             caption(extra.label)
             HourStepperField(
-                text: fieldText(extra.fieldText, type: model.typeExtraHours), fieldLabel: extra.label,
+                text: fieldText(extra.fieldText, current: { $0.extraHours.fieldText }, type: model.typeExtraHours),
+                fieldLabel: extra.label,
                 subtractLabel: HoursText.subtractExtraHour, addLabel: HoursText.addExtraHour,
                 canSubtract: extra.canSubtract, canAdd: extra.canAdd,
                 subtract: { model.changeExtraHours(by: -1) }, add: { model.changeExtraHours(by: 1) },
@@ -272,16 +273,12 @@ struct HoursResultCard: View {
         HoursFieldIdentity(model: ObjectIdentifier(model), month: data.calendar.heading)
     }
 
-    /// The text of a field of the shown month, whose keys are handed to `type` only while that month is shown: SwiftUI
-    /// hands the text of a field back as its editing ends, which may be after another month has come.
-    private func fieldText(_ text: String, type: @escaping @MainActor (String) -> Void) -> Binding<String> {
+    /// The text of a field of the shown month, read and typed as `HoursModel.fieldText(_:current:type:)` describes.
+    private func fieldText(
+        _ drawn: String, current: @escaping @MainActor (HoursData) -> String,
+        type: @escaping @MainActor (String) -> Void
+    ) -> Binding<String> {
         let month = data.calendar.heading
-        return Binding(
-            get: { text },
-            set: { typed in
-                if model.data?.calendar.heading == month {
-                    type(typed)
-                }
-            })
+        return model.fieldText(drawn, current: { $0.calendar.heading == month ? current($0) : nil }, type: type)
     }
 }

@@ -353,7 +353,9 @@ struct HoursWindowTests {
     }
 
     /// The focus is still in the field when another month is chosen, so the field, which SwiftUI asks for its text as
-    /// its editing ends, must not hand the text of one month to another.
+    /// its editing ends, must not hand the text of one month to another. SwiftUI may draw the field for the new month
+    /// before it hands anything back, so this also passes without the identity of the fields and the refusal of their
+    /// binding, which the next test checks by itself.
     @Test func whatIsTypedStaysWithItsMonth() async throws {
         try await whileTypingAlone {
             try await EditorFixture.with { f in
@@ -408,6 +410,226 @@ struct HoursWindowTests {
                     }
                 }
             }
+        }
+    }
+
+    /// Return can come before the screen has been drawn again with the key that was typed, and the field must not then
+    /// take the text from before the key back.
+    @Test(arguments: [false, true])
+    func returnKeepsWhatIsTypedInTheFurtherHoursAndTheRate(redrawnFirst: Bool) async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        let rateLabel = "Hodinová sazba bez DPH"
+                        try await waitUntil { textField(labelled: rateLabel, in: window) != nil }
+                        let extra = try #require(hourField(labelled: "Další hodiny", in: window))
+                        try type("20", into: extra, in: window)
+                        if redrawnFirst {
+                            try await layOut(window)
+                        }
+
+                        try pressReturn(in: extra)
+
+                        try await waitUntil { !model.hasUnsavedInput }
+                        try await layOut(window)
+                        #expect(extra.stringValue == "20")
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 20)
+
+                        let rate = try #require(textField(labelled: rateLabel, in: window))
+                        try type("20", into: rate, in: window)
+                        if redrawnFirst {
+                            try await layOut(window)
+                        }
+
+                        try pressReturn(in: rate)
+
+                        try await waitUntil { !model.hasUnsavedInput }
+                        try await layOut(window)
+                        #expect(rate.stringValue == "20,00")
+                        #expect(try await storedRate(f, month: "2026-10") == 2_000)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The box of a field of hours is higher and wider than the line of its text.
+    @Test func aClickAnywhereInTheBoxOfAFieldFocusesIt() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    _ = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        try await waitUntil { hourField(labelled: "Další hodiny", in: window) != nil }
+                        let field = try #require(hourField(labelled: "Další hodiny", in: window))
+                        // The box is 56 by 28 points around the middle of the text.
+                        let box = CGSize(width: 56, height: 28)
+                        for (x, y) in [(0.0, 0.45), (0.0, -0.45), (-0.46, 0.0), (0.46, 0.0)] {
+                            #expect(window.makeFirstResponder(nil))
+                            let middle = frameInWindow(field)
+                            let point = CGPoint(x: middle.midX + x * box.width, y: middle.midY + y * box.height)
+
+                            try await click(at: point, in: window)
+
+                            try await waitUntil { field.currentEditor() != nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The field has the focus and holds what was typed while the button beside it is pressed.
+    @Test func aStepOfTheFocusedFieldIsKept() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        try await waitUntil { hourField(labelled: "Další hodiny", in: window) != nil }
+                        let field = try #require(hourField(labelled: "Další hodiny", in: window))
+                        try type("12", into: field, in: window)
+                        try await layOut(window)
+
+                        try press("Přidat hodinu k dalším hodinám", in: window)
+
+                        try await waitUntil { field.stringValue == "13" }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(field.stringValue == "13")
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 13)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aTemplateChosenWhileARateIsTypedBringsItsOwnRate() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        let rateLabel = "Hodinová sazba bez DPH"
+                        try await waitUntil { textField(labelled: rateLabel, in: window) != nil }
+                        let rate = try #require(textField(labelled: rateLabel, in: window))
+                        try type("80", into: rate, in: window)
+                        try await layOut(window)
+
+                        try press("Šablona faktury: Software development", in: window)
+                        try await waitUntil { templateMenu(of: window) != nil }
+                        let menu = try #require(templateMenu(of: window))
+                        try press("Služby pro Alfa", in: menu)
+
+                        try await waitUntil { !menu.isVisible }
+                        try await waitUntil {
+                            textField(labelled: rateLabel, in: window)?.stringValue == "600,00"
+                        }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(textField(labelled: rateLabel, in: window)?.stringValue == "600,00")
+                        #expect(try await storedRate(f, month: "2026-10") == 60_000)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func leavingTheScreenFromAFieldSavesWhatIsInIt() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        try await waitUntil { hourField(labelled: "Další hodiny", in: window) != nil }
+                        let field = try #require(hourField(labelled: "Další hodiny", in: window))
+                        try type("12", into: field, in: window)
+
+                        f.app.screen = .overview
+
+                        try await waitUntil { window.title == "Přehled" }
+                        try await layOut(window)
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedExtraHours(f, month: "2026-10") == 12)
+                        _ = try await showHours(of: f.app, in: window)
+                        try await waitUntil {
+                            hourField(labelled: "Další hodiny", in: window)?.stringValue == "12"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aSaveThatFailedIsSaidOnTheCard() async throws {
+        try await EditorFixture.with { f in
+            try await f.database.execute(
+                "CREATE TRIGGER refuse_write BEFORE INSERT ON work_extra BEGIN SELECT RAISE(ABORT, 'refused'); END")
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    #expect(!showsText("Hodiny se nepodařilo uložit.", in: window))
+
+                    try press("Přidat hodinu k dalším hodinám", in: window)
+
+                    try await waitUntil { showsText("Hodiny se nepodařilo uložit.", in: window) }
+                    try await waitUntil { hourField(labelled: "Další hodiny", in: window)?.stringValue == "0" }
+                }
+            }
+        }
+    }
+
+    @Test func withoutAClientTheMenuAndTheRateCannotBeUsed() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = makeAppModel(in: directory, clock: ManualClock(localNoon(2026, 10, 17)), http: StubHTTPClient())
+        try await startFresh(app)
+        try await withAppWindow(of: app, size: AppWindowSize.minimum) { window in
+            _ = try await showHours(of: app, in: window)
+            try await withAccessibilityElements {
+                let menu = "Šablona faktury: Žádná šablona"
+                try await waitUntil { accessibilityButton(labelled: menu, in: window) != nil }
+                #expect(accessibilityButton(labelled: menu, in: window)?.isAccessibilityEnabled?() == false)
+                let rate = try #require(textField(labelled: "Hodinová sazba bez DPH", in: window))
+                #expect(!rate.isEnabled)
+                #expect(
+                    accessibilityButton(labelled: "Vytvořit fakturu", in: window)?.isAccessibilityEnabled?() == false)
+                #expect(showsText("Zatím nemáte žádného odběratele – přidejte ho v části Odběratelé.", in: window))
+            }
+        }
+    }
+
+    /// What a field of one month hands back once another month is shown is dropped.
+    @Test func aFieldDrawnForOneMonthRefusesTextAfterAnother() async throws {
+        try await EditorFixture.with { f in
+            let model = HoursModel(app: f.app, saveDelay: .seconds(3600))
+            await model.load()
+            let october = model.data?.calendar.heading
+            let field = model.fieldText(
+                "0", current: { $0.calendar.heading == october ? $0.extraHours.fieldText : nil },
+                type: model.typeExtraHours)
+            field.wrappedValue = "12"
+            #expect(field.wrappedValue == "12")
+
+            model.selectMonth(9)
+            await model.load()
+            field.wrappedValue = "7"
+            await model.saveNow()
+
+            #expect(model.data?.extraHours.fieldText == "0")
+            #expect(field.wrappedValue == "0")
+            let stored = (
+                october: try await storedExtraHours(f, month: "2026-10"),
+                september: try await storedExtraHours(f, month: "2026-09"))
+            #expect(stored == (october: 12, september: 0))
         }
     }
 
@@ -588,6 +810,27 @@ struct HoursWindowTests {
         let editor = try #require(field.currentEditor() as? NSTextView)
         editor.selectAll(nil)
         editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+
+    /// Presses Return in `field`, which has the focus.
+    private func pressReturn(in field: NSTextField) throws {
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    }
+
+    /// Clicks the left mouse button at `point` of `window`, in the coordinates of the window, as the mouse does: a
+    /// press and its release, in the key window.
+    private func click(at point: CGPoint, in window: NSWindow) async throws {
+        window.makeKeyAndOrderFront(nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(60))
+        }
     }
 
     /// Types `text` after what `field`, which has the focus, holds.
