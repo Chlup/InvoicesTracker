@@ -48,11 +48,11 @@ nonisolated enum HoursText {
     /// The name VoiceOver reads for the part of the card with the pay.
     static let payName = "Odměna za měsíc"
 
-    /// The label over the menu of templates, also the name of its button.
+    /// The label over the menu of templates, also the name VoiceOver reads for its button and for the menu.
     static let templateLabel = "Šablona faktury"
 
-    /// The name VoiceOver reads for the menu of templates.
-    static let templateMenu = "Šablony faktury"
+    /// What the button of the menu shows without a client, when the menu has no entry.
+    static let noTemplate = "Žádná šablona"
 
     /// The label of the field of the rate.
     static let rateLabel = "Hodinová sazba bez DPH"

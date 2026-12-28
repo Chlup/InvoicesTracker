@@ -75,7 +75,8 @@ nonisolated struct HoursData: Equatable, Sendable {
 
     /// The menu of whose hours they are.
     nonisolated struct Picker: Equatable, Sendable {
-        /// The title of the selected entry, on the button under `HoursText.templateLabel`.
+        /// The title of the selected entry, on the button under `HoursText.templateLabel`, or "Žádná šablona" without
+        /// a client.
         var title: String
 
         var options: [PayOption]
@@ -96,8 +97,12 @@ nonisolated struct HoursData: Equatable, Sendable {
         /// The name VoiceOver reads for this part, "Odměna za měsíc".
         var amountName: String
 
-        /// The menu, or nil without a client. Without it there is no field of the rate either.
-        var picker: Picker?
+        /// The menu of templates, with no entries without a client.
+        var picker: Picker
+
+        /// Whether the menu of templates and the field of the rate can be used, which they can unless there is no
+        /// client.
+        var isEnabled: Bool
 
         /// The text of the field of the rate, empty when none is entered.
         var rateText: String

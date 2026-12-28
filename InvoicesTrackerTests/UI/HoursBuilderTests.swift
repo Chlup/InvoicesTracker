@@ -170,6 +170,9 @@ struct HoursBuilderTests {
 
         #expect(pay.heading == "Odměna za říjen 2026")
         #expect(pay.amountName == "Odměna za měsíc")
+        #expect(pay.isEnabled)
+        // The button of the menu and the menu itself are read by this one name.
+        #expect(HoursText.templateLabel == "Šablona faktury")
         #expect(pay.amount == "12\u{00A0}460,00\u{00A0}USD")
         #expect(pay.amountNote == "≈ 266\u{00A0}133\u{00A0}Kč")
         #expect(pay.rateText == "70,00")
@@ -229,14 +232,16 @@ struct HoursBuilderTests {
                 == "Bravo Labs Inc. · platí od června 2026. Když sazbu změníte, dřívější měsíce zůstanou, jak jsou.")
         #expect(
             Self.build().pay.rateNote
-                == "Bravo Labs Inc.. Když sazbu změníte, dřívější měsíce zůstanou, jak jsou.")
+                == "Bravo Labs Inc. Když sazbu změníte, dřívější měsíce zůstanou, jak jsou.")
+        let other = Self.build(
+            Self.source(templates: [Self.template(10, client: 2)], clients: [Client(id: 2, name: "Alfa Systems")]))
+        #expect(other.pay.rateNote == "Alfa Systems. Když sazbu změníte, dřívější měsíce zůstanou, jak jsou.")
     }
 
-    @Test func theMenuListsTheTemplatesAndTheClientsWithoutOne() throws {
-        let picker = try #require(
-            Self.build(
-                Self.source(templates: [Self.template(10), Self.template(11, name: "Konzultace", price: 0)])
-            ).pay.picker)
+    @Test func theMenuListsTheTemplatesAndTheClientsWithoutOne() {
+        let picker = Self.build(
+            Self.source(templates: [Self.template(10), Self.template(11, name: "Konzultace", price: 0)])
+        ).pay.picker
 
         #expect(picker.title == "Software development")
         #expect(
@@ -252,10 +257,11 @@ struct HoursBuilderTests {
             ])
     }
 
-    @Test func withoutClientsThereIsNeitherMenuNorRateAndTheButtonSaysWhy() {
+    @Test func withoutClientsTheMenuAndTheRateAreDisabledAndTheButtonSaysWhy() {
         let data = Self.build(Self.source(templates: [], clients: []))
 
-        #expect(data.pay.picker == nil)
+        #expect(!data.pay.isEnabled)
+        #expect(data.pay.picker == HoursData.Picker(title: "Žádná šablona", options: []))
         #expect(data.pay.amount == "—")
         #expect(data.pay.amountNote == nil)
         #expect(data.pay.rateText == "")

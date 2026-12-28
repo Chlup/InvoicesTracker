@@ -85,7 +85,8 @@ nonisolated enum HoursBuilder {
         let rateError = input.rateIsRefused ? HoursText.rateRefused : nil
         guard let choice else {
             return HoursData.Pay(
-                heading: heading, amount: HoursText.noAmount, amountName: HoursText.payName, rateText: "",
+                heading: heading, amount: HoursText.noAmount, amountName: HoursText.payName,
+                picker: HoursData.Picker(title: HoursText.noTemplate, options: []), isEnabled: false, rateText: "",
                 rateUnit: "", rateNote: "", rateError: rateError)
         }
 
@@ -101,10 +102,15 @@ nonisolated enum HoursBuilder {
 
         return HoursData.Pay(
             heading: heading, amount: amount.map(CzechFormat.money) ?? HoursText.noAmount, amountNote: amountNote,
-            amountName: HoursText.payName, picker: picker(choice),
+            amountName: HoursText.payName, picker: picker(choice), isEnabled: true,
             rateText: input.typedRate ?? choice.rateMinor.map(CzechFormat.amount) ?? "",
             rateUnit: HoursText.rateUnit(client.currency),
-            rateNote: client.name + (since ?? "") + ". " + HoursText.earlierMonthsStay, rateError: rateError)
+            rateNote: sentence(client.name + (since ?? "")) + " " + HoursText.earlierMonthsStay, rateError: rateError)
+    }
+
+    /// `text` ended with a period, unless it ends with one already, as the name of a company such as "Inc." does.
+    private static func sentence(_ text: String) -> String {
+        text.hasSuffix(".") ? text : text + "."
     }
 
     /// What stands beside `amount`: the estimate in crowns of a foreign one, when its currency has a rate, and for
