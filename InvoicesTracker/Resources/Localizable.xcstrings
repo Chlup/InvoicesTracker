@@ -407,6 +407,9 @@
     "Otevře data na jiném Macu, po opravě tohoto Macu nebo ze zálohy. Aplikace ho znovu neukáže – když ho ztratíte, vytvořte nový, dokud data ještě otevřete." : {
 
     },
+    "Otevřít Zůstatek v USD" : {
+
+    },
     "Označit i tady" : {
 
     },
@@ -489,6 +492,9 @@
 
     },
     "Přepočet cizích měn" : {
+
+    },
+    "Přepočet v roce %@" : {
 
     },
     "Přeskočit" : {
@@ -621,9 +627,6 @@
 
     },
     "Současná data se nejdřív uloží jako záloha – nic se neztratí." : {
-
-    },
-    "Souhrn" : {
 
     },
     "Splatnost ve dnech" : {
@@ -863,6 +866,9 @@
 
     },
     "Zrušit hledání" : {
+
+    },
+    "Zůstává v USD" : {
 
     },
     "Zvýhodnění uplatňuje" : {
