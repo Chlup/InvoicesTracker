@@ -262,6 +262,105 @@ struct SchemaConstraintTests {
         #expect(try await database.integer("SELECT sum(invoice_id) FROM usd_conversion_part") == 2)
     }
 
+    // MARK: The hours
+
+    @Test(arguments: ["0", "-9", "25", "1.5", "'x'"])
+    func aDayHoldsAWholeNumberOfHoursItCanDifferBy(hours: String) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.workDay(c, date: "2026-10-05", hours: "-8")
+            try SchemaRows.workDay(c, date: "2026-10-10", hours: "24")
+        }
+
+        await #expect {
+            try await database.write { try SchemaRows.workDay($0, hours: hours) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM work_day") == 2)
+    }
+
+    @Test(arguments: ["0", "-1", "1000", "1.5", "'x'"])
+    func theFurtherHoursOfAMonthAreAWholeNumberFromOneTo999(hours: String) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.workExtra(c, month: "2026-01", hours: "1")
+            try SchemaRows.workExtra(c, month: "2026-12", hours: "999")
+        }
+
+        await #expect {
+            try await database.write { try SchemaRows.workExtra($0, hours: hours) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM work_extra") == 2)
+    }
+
+    @Test(arguments: ["2026-13", "2026-00", "2026-1", "2026-10-01", "2026-01"])
+    func theFurtherHoursAreKeptOnceForAMonth(month: String) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { try SchemaRows.workExtra($0, month: "2026-01") }
+
+        await #expect {
+            try await database.write { try SchemaRows.workExtra($0, month: month) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM work_extra") == 1)
+    }
+
+    @Test(arguments: ["2026-13", "2026-00", "2026-1", "2026-10-01"])
+    func thePayIsKeptByAMonth(month: String) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.client(c, id: 1)
+            try SchemaRows.workPay(c, month: "2026-01", clientID: 1)
+            try SchemaRows.workPay(c, month: "2026-12", clientID: 1)
+        }
+
+        await #expect {
+            try await database.write { try SchemaRows.workPay($0, month: month, clientID: 1) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM work_pay") == 2)
+    }
+
+    @Test(arguments: [Int64(0), -1])
+    func aStoredRateOfAnHourIsMoreThanNothing(rate: Int64) async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.client(c, id: 1)
+            try SchemaRows.workPay(c, month: "2026-01", clientID: 1, rateMinor: nil)
+        }
+
+        await #expect {
+            try await database.write { try SchemaRows.workPay($0, clientID: 1, rateMinor: rate) }
+        } throws: { isConstraintViolation($0) }
+        #expect(try await database.integer("SELECT count(*) FROM work_pay") == 1)
+    }
+
+    @Test func deletingAClientDeletesItsPayAndDeletingATemplateKeepsTheRate() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        try await database.write { c in
+            try SchemaRows.client(c, id: 1)
+            try SchemaRows.client(c, id: 2)
+            try SchemaRows.template(c, id: 5, clientID: 2)
+            try SchemaRows.workPay(c, month: "2026-09", clientID: 1)
+            try SchemaRows.workPay(c, month: "2026-10", clientID: 2, templateID: 5)
+        }
+
+        try await database.write { try $0.run("DELETE FROM template WHERE id = 5") }
+
+        #expect(
+            try await database.integer(
+                "SELECT count(*) FROM work_pay WHERE month = '2026-10' AND template_id IS NULL AND rate_minor = 60000"
+            ) == 1)
+
+        try await database.write { try $0.run("DELETE FROM client WHERE id = 1") }
+
+        #expect(try await database.integer("SELECT count(*) FROM work_pay WHERE month = '2026-09'") == 0)
+        #expect(try await database.integer("SELECT count(*) FROM work_pay") == 1)
+    }
+
     // MARK: Indexes
 
     @Test func theLatestRateOfOneCurrencyUpToADayUsesTheIndexOfThatCurrency() async throws {

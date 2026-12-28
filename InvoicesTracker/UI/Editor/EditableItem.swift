@@ -79,6 +79,15 @@ nonisolated extension EditableItem {
         EditableItem(description: "", quantityText: "1", unit: unit, unitPriceText: "")
     }
 
+    /// Puts the hours of a month into the row, and the price of one hour when the invoice is in `currency`, the one the
+    /// rate was entered in: otherwise the price stays as it was. Both are written the way they are typed in Czech.
+    mutating func fill(_ prefill: HoursPrefill, invoiceCurrency currency: CurrencyCode?) {
+        quantityText = String(prefill.hours)
+        if currency == prefill.currency {
+            unitPriceText = CzechFormat.amount(prefill.rateMinor)
+        }
+    }
+
     /// The row of an item that is stored: its numbers written the way they are typed in Czech.
     init(item: InvoiceItem) {
         self.init(

@@ -1626,6 +1626,41 @@ struct BackupTests {
         await restored.close()
     }
 
+    @Test func aBackupCarriesTheHours() async throws {
+        let key = randomKey()
+        let (database, directory) = try makeDatabase(key: key)
+        defer { removeTemporaryDirectory(directory) }
+        let today = civilDate("2026-10-24")
+        let october = try #require(YearMonth(iso: "2026-10"))
+        let clientID = try await database.saveClient(SearchFixtures.alfa)
+        let pay = WorkPay(month: october, clientID: clientID, templateID: nil, currency: .czk, rateMinor: 60_000)
+        try await database.saveWork(
+            pay: [pay], days: [WorkDayChange(day: civilDate("2026-10-07"), hours: 2, fixing: nil)],
+            months: [WorkMonthChange(month: october, hours: 6, fixing: nil)])
+        let (keys, _) = try BackupFixtures.keys(for: key)
+        let service = BackupService(
+            backupsDirectory: directory.appending(path: "Backups", directoryHint: .isDirectory),
+            clock: ManualClock(BackupFixtures.localDate(2026, 10, 24, 12, 0, 0)), appVersion: "1.0",
+            deviceName: BackupFixtures.deviceName
+        )
+
+        let backup = try await service.makeBackup(database: database, key: key, keys: keys)
+        var changed = pay
+        changed.rateMinor = 70_000
+        try await database.saveWork(
+            pay: [changed], days: [WorkDayChange(day: civilDate("2026-10-08"), hours: -3, fixing: nil)],
+            months: [WorkMonthChange(month: october, hours: 9, fixing: nil)])
+
+        let extracted = directory.appending(path: "extracted.sqlite")
+        try BackupFormat.extractDatabase(from: backup.url, to: extracted)
+        let restored = try Database(fileURL: extracted, key: key)
+        let source = try await restored.hoursSource(month: october, today: today)
+        #expect(source.pay == [pay])
+        #expect(source.deviations == [civilDate("2026-10-07"): 2])
+        #expect(source.extraHours == 6)
+        await restored.close()
+    }
+
     @Test func aBackupKeepsTheFamily() async throws {
         let key = randomKey()
         let (database, directory) = try makeDatabase(key: key)

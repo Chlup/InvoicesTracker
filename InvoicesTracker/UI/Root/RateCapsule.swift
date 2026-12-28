@@ -12,7 +12,8 @@ import SwiftUI
 ///
 /// On Zůstatek v USD it is about the year chosen there instead: with one year it is the ordinary capsule and menu of
 /// that year, with all years it sums up the listed ones ("Kurz podle roku" when they differ) and its menu has a switch
-/// for each (`UsdRateMenu`), and with no year listed it is those of the current year.
+/// for each (`UsdRateMenu`), and with no year listed it is those of the current year. On Hodiny it is the ordinary
+/// capsule and menu of the year of its month.
 ///
 /// The daily capsule has no bezel of its own: the toolbar draws its glass around it, as around the year menu. A tinted
 /// capsule fills the whole of its pill with the tint, as the design draws it. It is a prominent button tinted like Nová
@@ -46,11 +47,11 @@ struct RateCapsule: View {
             if showsAllYears {
                 UsdRateMenu(app: model)
             } else {
-                RateMenu(app: model, year: usdYear) {
+                RateMenu(app: model, year: model.ownScreenYear) {
                     menuShown = false
                 }
-                // Another year is another menu.
-                .id(usdYear)
+                // Another year of a screen that chooses its own, or another such screen, is another menu.
+                .id(model.ownScreenYear.map { OwnMenuID(screen: model.screen, year: $0) })
             }
         }
     }
@@ -61,11 +62,10 @@ struct RateCapsule: View {
             && !model.usdBalanceModel.years.isEmpty
     }
 
-    /// The year of the capsule on Zůstatek v USD when it is about one year: the one chosen there, or the current year
-    /// when none is listed. Nil on the other screens, where it is about the year shown.
-    private var usdYear: Int? {
-        guard model.screen == .usdBalance else { return nil }
-        return model.usdBalanceModel.selectedYear ?? model.today.year
+    /// What tells apart the menus of the years that screens choose for themselves.
+    private struct OwnMenuID: Hashable {
+        var screen: Screen
+        var year: Int
     }
 
     /// What the capsule shows now.
@@ -73,11 +73,11 @@ struct RateCapsule: View {
         if showsAllYears {
             return UsdRateMenuBuilder.capsule(states: model.usdBalanceModel.fxStates)
         }
-        guard let year = usdYear else {
+        guard let year = model.ownScreenYear else {
             return RateMenuBuilder.capsule(
                 year: model.asOf.year, effective: model.shownYearFXMethod, computed: model.shownYearUsesComputedRate)
         }
-        let state = model.usdBalanceModel.fxState(year: year)
+        let state = model.ownScreenFXState(year: year)
         return RateMenuBuilder.capsule(
             year: year, effective: state?.effective ?? .cnbDaily, computed: state?.usesComputedRate ?? false)
     }

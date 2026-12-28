@@ -10,7 +10,7 @@ struct ScreenTests {
         #expect(
             Screen.allCases.map(\.title) == [
                 "Přehled", "Faktury", "Zálohy a odpočty", "Výpočet", "Odhad odvodů", "Odběratelé", "Zůstatek v USD",
-                "Simulátor", "Rozpočet", "Nastavení", "Import",
+                "Hodiny", "Simulátor", "Rozpočet", "Nastavení", "Import",
             ])
     }
 
@@ -49,6 +49,8 @@ struct ScreenTests {
                     subtitle:
                         "Všechny roky · kolik z přijatých plateb máte v dolarech a jestli je kurz lepší než v den, "
                         + "kdy přišly"),
+                ScreenHeader(
+                    title: "Hodiny", subtitle: "Kolik hodin jste v měsíci odpracovali a kolik za ně fakturovat"),
                 ScreenHeader(title: "Simulátor", subtitle: "Kolik zaplatíte na odvodech při zvoleném příjmu"),
                 ScreenHeader(
                     title: "Rozpočet",

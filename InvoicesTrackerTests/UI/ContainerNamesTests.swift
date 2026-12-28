@@ -122,6 +122,24 @@ struct ContainerNamesTests {
         }
     }
 
+    /// Hodiny names the row of months, the result with its pay and further hours, the calendar, the detail of the
+    /// selected day with its quick choices and the list of deviations as the prototype names them.
+    @Test func theCardsOfHodinyAreNamedAsThePrototypeNamesThem() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                f.app.screen = .hours
+                try await waitUntil { window.title == "Hodiny" }
+                try await withAccessibilityElements {
+                    try await expectContainers(
+                        [
+                            "Měsíc", "Kolik hodin fakturovat", "Odměna za měsíc", "Další hodiny", "Kalendář měsíce",
+                            "Detail dne", "Rychlá volba", "Zapsané odchylky",
+                        ], in: window, "Hodiny")
+                }
+            }
+        }
+    }
+
     /// Rozpočet names the choice of what it divides, its result, the bar of the split and the card of the categories
     /// as the prototype names them.
     @Test func theSourceTheResultAndTheSplitOfTheBudgetAreNamedAsThePrototypeNamesThem() async throws {

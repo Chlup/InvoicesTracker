@@ -58,6 +58,13 @@ The code is layered, bottom to top:
     (`Invoice.canHoldUSD`) loses the mark and the parts, parts dated before the payment go, a lower total shrinks the
     newest conversions, a wholly converted invoice with dollars again is marked again, and a conversion without parts
     is removed. The import summary names the invoices this changed (`UsdImportLines`).
+  - **Hours.** Three tables of Hodiny (`Storage/Repositories/WorkHoursRepository.swift`). `work_day` has a row for
+    each day whose hours differ from its regular ones, `work_extra` one for each month with further hours that belong
+    to no day, and `work_pay` one for each month from which another client, template or hourly rate holds, until the
+    next row. A month takes the newest row in it or before it (`WorkPayLookup`). The row of a month is written when a
+    template is chosen or a rate typed there, and with the first deviation or further hours of a month that has no row
+    in it or before it, when a rate is shown: that fixes the month's rate, so a later change of the template does not
+    change it. A rate stored in another currency than the client has now counts as not entered.
   - **Files.** `Vault` owns the data folder in Application Support, plus an optional backup folder outside the Mac. The folder holds:
     - `InvoicesTracker.sqlite`;
     - `InvoicesTracker.keys`, the wrapped key (`Storage/Keys/`: Secure Enclave, recovery code);
@@ -75,6 +82,13 @@ The code is layered, bottom to top:
 - **Prediction** (`Prediction/`), pure. It predicts a year's whole income client by client, and feeds the predicted
   payments to the engine as synthetic receipts, computed as of 31 Dec. `AppModel.predictionOutcome(year:)` loads it,
   always from today's data and never from the reporting cutoff (`asOf`).
+- **Hours** (`Hours/`), pure. The working hours of a month (`WorkHours`, `WorkMonthSummary`): whole hours only, a
+  working day is Monday to Friday and has 8 h, public holidays included, and a day holds 0 to 24 h. To bill are the
+  regular hours of the month with the deviations of its days and its further hours (0 to 999). `WorkPayLookup` finds
+  the template and rate of a month, `MonthInvoice` what the invoices with a DUZP in the month say about its hours
+  (`HourLines` tells which units mean hours), and `HoursPrefill` is what the editor takes. The hours and rates entered
+  in Hodiny change nothing in the taxes, Odhad odvodů, Rozpočet or Přehled; its rate capsule sets how the year
+  converts, as on every screen. Hodiny never saves or issues an invoice by itself and downloads no rates.
 - **UsdBalance** (`UsdBalance/`), pure. The dollars kept from paid invoices: `UsdLedger`, with its holdings and the
   conversions, which take from the oldest payments first; `UsdRates`, the ČNB rate of a day, with the newest one
   standing in for the days after it; `UsdValuation`, the rate the income of a payment is counted by, which the dollars
@@ -131,6 +145,17 @@ The code is layered, bottom to top:
       the end of the current month for the current year and the end of any other year, never `today`;
     - `today`;
     - the app-wide state.
+  - `AppModel.hoursModel` is the one model of Hodiny (`UI/Hours/HoursModel.swift`). It holds its own month and year,
+    which are not stored and leave the year of the app alone, follows the current month until another one is picked,
+    and saves what is typed a moment after the last key, on leaving the field, the day or the screen, and before a
+    quit. Other data gets a new model.
+  - The buttons of Hodiny that create or fill an invoice open the editor with the hours (`EditorRequest` with a
+    `HoursPrefill`, `startNewInvoice`, `fillDraft`); "Otevřít fakturu" and "Otevřít koncept" only open the invoice. A
+    new invoice can be started in every month that has hours to bill and a rate, also beside the invoices it already
+    has ("Vytvořit novou fakturu"). It takes the template or the client, all the hours of the month, also those that
+    are on another invoice, the rate and DUZP on the last day of the month. A draft gets the hours and the rate into
+    its first line in hours, and counts as changed unless it already has those hours and that rate. The rate is written
+    only into an invoice in the currency it was entered in.
   - `AppModel.setFXMethod(_:year:keepingLaterYears:)` chooses how a year converts its income. A year without settings
     of its own takes the choices of an earlier one; `keepingLaterYears` stores the next year's settings with the
     choice, so that only `year` changes.
@@ -206,6 +231,15 @@ user before building.
   category that has a share slider, or a read-only rail where the category is held by a fixed amount or is the
   remainder; and a note (`UI/Budget/`: `BudgetSourceRow`, `BudgetSplitCard`).
 
+  Hodiny (`UI/Hours/`) is a tool laid out as a report: the row of the months of the shown year with the link back to
+  the current month; the result card, with the hours to bill as the key figure, beside it the pay with the menu of
+  templates, the field of the rate and the buttons of the invoice, and under a hairline three tiles and the field
+  "Další hodiny"; the calendar of the month (`MonthCalendar`), with the detail of the open day (`HoursDayPanel`) and the
+  list of deviations (`HoursDeviationList`) in a column 340 wide beside it, or under it where the calendar would be
+  narrower than 560 points; and a note. Its texts are those of `HoursBuilder` and `HoursText`. Like Zůstatek v USD it
+  has its own year menu in the toolbar, and its rate capsule follows that year. It has no notice of a preliminary
+  uniform rate, as its only converted amount is marked "≈".
+
   Zůstatek v USD (`UI/UsdBalance/`) is laid out as a report: the result card, with the dollars held as the key figure
   and today's value against the value when the money came; the chart "Vývoj kurzu"; a table of the invoices with
   dollars left and one of the conversions to crowns; and a note. With nothing to show it is one card that leads to
@@ -221,8 +255,9 @@ user before building.
   remove its payment, and "Upravit platbu", say what would be lost of its dollars.
 
   A screen's title is its sidebar label, except Import, whose title reads "Import faktur". The toolbar has no control
-  for the day: the current year counts money received through today and invoices issued through the end of the
-  month, and another year is shown as a whole. The sidebar shows the app version under Nastavení.
+  for the day (the year menus of Zůstatek v USD and Hodiny are about their own year): the current year counts money
+  received through today and invoices issued through the end of the month, and another year is shown as a whole. The
+  sidebar shows the app version under Nastavení.
 
   Every sheet is on the bg-card background with the dialog chrome (`sheetChrome()` on the root view of its content)
   and ends in the 32-point capsules of a dialog. The sheets that the prototype draws as dialogs are read by VoiceOver
@@ -243,6 +278,7 @@ user before building.
     Nastavení › Aplikace, which draw a light and a dark window on purpose.
   - Each status colour has one meaning: blue is action and information, green is paid and your money, orange is an
     estimate or attention, and red is overdue or an error.
+  - On Hodiny, green also marks overtime and orange hours not worked.
   - On Zůstatek v USD and in "Zůstává v USD", green also says that the rate is higher than when the money came, and
     orange that it is lower. A lower rate is no error, so it is never red.
 - **Type.** Only the macOS text styles: largeTitle 26, title 22, title2 17, title3 15, headline 13, body 13, callout 12
@@ -262,7 +298,8 @@ user before building.
   - levy bar: one bar split into three solid parts in the authorities' colours, each as wide as its levy; short names
     and amounts under it. The advances and what is left to pay appear only in the popover on hover or focus;
   - figure tile: label, figure and note. Tiles sit next to each other with one gap and are never stretched into
-    columns across the card;
+    columns across the card. Its tone colours a figure that says which way it goes: green for one that adds, orange for
+    one that takes away and tertiary text for none (`FigureTileTone`);
   - table: a 32-point header and 40-point rows with one line of text each; further details belong in the detail panel.
     Its summary row (`TableSummaryRow`) is read as "Souhrn" unless `label` names it otherwise, and a figure of it
     (`SummaryFigure`) can take a `valueColor`;
@@ -275,6 +312,14 @@ user before building.
   - hairline: the 1-point separator between the parts of a card (`Hairline`; `isStrong` for the one above the
     result of a bill);
   - hatching: the 3-point stripes that mark an estimate in a bar or a chart (`Hatching`, `HatchedFill`);
+  - month calendar: seven columns of one width, a button for each day, 68 high with the panel radius and 6 apart; a
+    working day has a line around it, a day of a weekend the inset ground and the open day the accent tint with a
+    2-point accent frame. The deviation stands in a capsule narrower than a pill, so that it fits beside the hours
+    (`MonthCalendar`, in `UI/Hours/`);
+  - hour stepper: a field of whole hours with its text centred, the unit "h" and a round − and + beside it, 28 high in
+    a card and 32 in the detail of a day. A click anywhere in the box of the field focuses it. A field belongs to one
+    month or day, and `HoursModel.fieldText(_:current:type:)` reads and writes its text (`HourStepperField`, in
+    `UI/Hours/`);
   - pill (`PillTone.neutral` is the plain grey one);
   - note (`Note`, with the tones `.info`, `.attention`, `.success` and `.error`);
   - preliminary-rate notice: one orange line under the banner of the screens a computed uniform rate affects

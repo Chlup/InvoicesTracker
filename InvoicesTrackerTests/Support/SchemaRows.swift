@@ -272,6 +272,28 @@ enum SchemaRows {
         )
     }
 
+    /// A day with a deviation. `hours` is written into the statement as an SQL literal, so that a test can give what
+    /// is not a whole number.
+    static func workDay(_ c: SQLiteConnection, date: String = "2026-10-07", hours: String = "2") throws {
+        try c.run("INSERT INTO work_day(date, hours) VALUES (?, \(hours))", [.text(date)])
+    }
+
+    /// The further hours of a month. `hours` is written into the statement as an SQL literal, as in `workDay`.
+    static func workExtra(_ c: SQLiteConnection, month: String = "2026-10", hours: String = "6") throws {
+        try c.run("INSERT INTO work_extra(month, hours) VALUES (?, \(hours))", [.text(month)])
+    }
+
+    /// The pay of a month in crowns, at 600,00 Kč an hour unless given.
+    static func workPay(
+        _ c: SQLiteConnection, month: String = "2026-10", clientID: Int64, templateID: Int64? = nil,
+        rateMinor: Int64? = 60_000
+    ) throws {
+        try c.run(
+            "INSERT INTO work_pay(month, client_id, template_id, currency, rate_minor) VALUES (?, ?, ?, 'CZK', ?)",
+            [.text(month), .integer(clientID), number(templateID), number(rateMinor)]
+        )
+    }
+
     private static func number(_ value: Int64?) -> SQLValue {
         value.map { SQLValue.integer($0) } ?? .null
     }

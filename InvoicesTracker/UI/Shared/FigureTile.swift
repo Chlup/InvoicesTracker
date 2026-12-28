@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// What the figure of a tile says, which decides its colour. The tone is a plain value; the colour it stands for comes
+/// from the palette and is on the main actor, like the views.
+nonisolated enum FigureTileTone: Sendable, Hashable {
+    /// A figure like any other, in the colour of text.
+    case plain
+
+    /// A figure that adds, such as hours worked over time, in green.
+    case positive
+
+    /// A figure that takes away, such as hours not worked, in the orange of attention.
+    case attention
+
+    /// A figure that says there is nothing, in tertiary text.
+    case muted
+}
+
 /// What a figure tile says: a figure with the label over it, the share of the income next to it, and a note under it.
 /// The texts are the builder's; the view only shows them.
 nonisolated struct FigureTileData: Sendable, Hashable {
@@ -15,6 +31,22 @@ nonisolated struct FigureTileData: Sendable, Hashable {
 
     /// The note under the figure, such as "s přiznáním a přehledy za rok 2026", or nil for none.
     var note: String?
+
+    /// What the figure says, which decides its colour.
+    var tone: FigureTileTone = .plain
+}
+
+/// The colours of the tones of a figure, from the palette.
+private extension FigureTileTone {
+    /// The colour of the figure.
+    var color: Color {
+        switch self {
+        case .plain: Palette.text
+        case .positive: Palette.greenText
+        case .attention: Palette.orangeText
+        case .muted: Palette.text3
+        }
+    }
 }
 
 /// The sizes and gaps of a figure tile.
@@ -27,8 +59,8 @@ private nonisolated enum FigureTileMetrics {
 }
 
 /// A figure with its label, its share and its note: the label in callout and secondary text, the figure in title 2 and
-/// the colour of text with the share beside it in body semibold and secondary text, and the note in callout and
-/// tertiary text. VoiceOver reads the tile as one phrase.
+/// the colour of its tone, which is the colour of text unless the data says otherwise, with the share beside it in body
+/// semibold and secondary text, and the note in callout and tertiary text. VoiceOver reads the tile as one phrase.
 ///
 /// Tiles stand next to each other in a `FigureRow`; they are as wide as their texts are, and never stretched into
 /// columns.
@@ -68,7 +100,7 @@ struct FigureTile: View {
         HStack(alignment: .firstTextBaseline, spacing: FigureTileMetrics.shareGap) {
             Text(verbatim: data.figure)
                 .font(Typography.title2)
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(data.tone.color)
                 .monospacedDigit()
             if let share = data.share {
                 Text(verbatim: share)

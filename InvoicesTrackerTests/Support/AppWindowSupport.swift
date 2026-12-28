@@ -45,7 +45,11 @@ func withAppWindow(
     window.setContentSize(size)
     window.setFrameOrigin(NSPoint(x: 100, y: 100))
     window.orderFront(nil)
-    defer { window.close() }
+    defer {
+        window.close()
+        // AppKit keeps a closed window that has been laid out, so its content is taken out of it.
+        window.contentViewController = nil
+    }
     if ignoringTheRealPointer {
         try await window.makeTheAreasOfThePointerAnew()
     }

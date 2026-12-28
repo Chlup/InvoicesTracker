@@ -9,6 +9,7 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
     case prediction
     case clients
     case usdBalance
+    case hours
     case simulator
     case budget
     case settings
@@ -24,6 +25,7 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
         case .prediction: "Odhad odvodů"
         case .clients: "Odběratelé"
         case .usdBalance: UsdBalanceText.title
+        case .hours: "Hodiny"
         case .simulator: "Simulátor"
         case .budget: "Rozpočet"
         case .settings: "Nastavení"
@@ -41,10 +43,11 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
     /// is preliminary (`PreliminaryRateNotice`) stands under the banner of the window on it: Přehled, Faktury, Zálohy
     /// a odpočty, Výpočet, Odhad odvodů and Rozpočet. This is about the one notice of the year shown: Zůstatek v USD
     /// shows several years at once, and the window gives it a notice for each of them that converts at a computed rate.
+    /// Hodiny has none: its only converted amount is already marked "≈", and the rate capsule says "předběžný".
     var showsPreliminaryRateNotice: Bool {
         switch self {
         case .overview, .invoices, .advances, .computation, .prediction, .budget: true
-        case .clients, .usdBalance, .simulator, .settings, .importer: false
+        case .clients, .usdBalance, .hours, .simulator, .settings, .importer: false
         }
     }
 
@@ -90,6 +93,9 @@ nonisolated enum Screen: String, CaseIterable, Hashable, Sendable {
             return ScreenHeader(title: "Odběratelé", subtitle: "Výchozí údaje a šablony pro nové faktury")
         case .usdBalance:
             return UsdBalanceText.header(year: usdYear)
+        case .hours:
+            return ScreenHeader(
+                title: "Hodiny", subtitle: "Kolik hodin jste v měsíci odpracovali a kolik za ně fakturovat")
         case .simulator:
             return ScreenHeader(title: "Simulátor", subtitle: "Kolik zaplatíte na odvodech při zvoleném příjmu")
         case .budget:

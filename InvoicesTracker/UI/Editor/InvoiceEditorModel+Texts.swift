@@ -10,15 +10,24 @@ extension InvoiceEditorModel {
     }
 
     /// "Ze šablony <name>" or "Prázdná faktura" for a new invoice, and "Koncept", "Uhrazená faktura" or "Vystavená
-    /// faktura".
+    /// faktura". A new invoice and a draft that have the hours of a month in them end with " · hodiny za říjen 2026".
     var subtitle: String {
-        if let editing {
-            if editing.status == .draft {
-                return "Koncept"
-            }
+        if let editing, editing.status != .draft {
             return editing.payment == nil ? "Vystavená faktura" : "Uhrazená faktura"
         }
-        return template.map { "Ze šablony \($0.name)" } ?? "Prázdná faktura"
+        guard let filledMonth else { return kind }
+        return kind + " · hodiny za " + CzechFormat.monthYear(filledMonth)
+    }
+
+    /// What a new invoice starts from, "Ze šablony <name>" or "Prázdná faktura", and "Koncept" for a draft.
+    private var kind: String {
+        if editing != nil {
+            return "Koncept"
+        }
+        if let template {
+            return "Ze šablony \(template.name)"
+        }
+        return "Prázdná faktura"
     }
 
     /// The name on the bar of a new invoice, "Šablona <name>" with "Vybrat jinou"; nil for an invoice that exists.

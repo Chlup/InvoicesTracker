@@ -40,6 +40,24 @@ struct TestWindowTests {
         }
     }
 
+    /// A window of the app lets its content go once its test is over. AppKit keeps a closed window that has been laid
+    /// out, and with its content it would keep all that SwiftUI holds for the screen: the windows of a full run would
+    /// then fill the store that SwiftUI has for the views of a process, which stops the process.
+    @Test(arguments: [false, true])
+    func aWindowLetsItsContentGoOnceItsTestIsOver(ignoringTheRealPointer: Bool) async throws {
+        try await EditorFixture.with { f in
+            weak var content: NSViewController?
+            try await withAppWindow(
+                of: f.app, size: AppWindowSize.minimum, ignoringTheRealPointer: ignoringTheRealPointer
+            ) { window in
+                content = window.contentViewController
+                #expect(content != nil)
+                try await layOut(window)
+            }
+            try await waitUntil { content == nil }
+        }
+    }
+
     /// A window of a test is open to the pointer of the person who runs the tests, as any window is, unless its test
     /// closes it (`ignoringTheRealPointer`): the tests that move the pointer by hand do, so that the real pointer
     /// passing over the window cannot close or move what they have opened. A closed window takes no event of the real

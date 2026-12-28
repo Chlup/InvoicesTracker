@@ -43,6 +43,11 @@ nonisolated struct EditorTotals: Equatable, Sendable {
 /// - A new invoice: the client and its terms, the day of issue on the real today, the DUZP on the last day of the real
 ///   current month (the two dates are independent from then on), the number by the month of the DUZP, and one row of
 ///   items, or whatever the template says.
+/// - With the hours of a month (`HoursPrefill`): a new invoice has its DUZP on the last day of that month, and its
+///   first line in hours (the one row of a blank invoice) has the hours and the price of one hour; a draft that exists
+///   takes them into its first line in hours, which is a change that is not saved yet. The price is written only into
+///   an invoice in the currency the rate was entered in. A template without a line in hours is not used for them, as a
+///   deleted one is not. An invoice that is issued, and a draft without a line in hours, is opened as it is.
 /// - An invoice that exists: its own data. An issued invoice keeps its number, its rate of the DUZP unless the DUZP or
 ///   the currency changes, and the data of its client unless another client is chosen; a payment is worked out again.
 ///   A draft takes the data of its client again whenever it is saved, and the rate of the day it is issued.
@@ -71,6 +76,12 @@ final class InvoiceEditorModel {
     /// The client a blank new invoice starts with, or nil for the first one. A client that was deleted meanwhile is the
     /// first one too.
     private let startingClientID: Int64?
+
+    /// The hours of a month the editor was opened with, or nil.
+    private let hours: HoursPrefill?
+
+    /// The month whose hours were put into a line, or nil when none were.
+    private(set) var filledMonth: YearMonth?
 
     /// Whether the editor is never shown, as the one that issues a draft from its detail in Faktury
     /// (`issueDraft(_:app:)`): its save leaves the screen, the editor that is open and the detail as they are, and no
@@ -203,15 +214,16 @@ final class InvoiceEditorModel {
     @ObservationIgnored private var starting: Inputs?
 
     /// `startingClientID` is the client a blank new invoice starts with, rather than the first one; it counts for
-    /// nothing else. A `headless` editor is never shown (`isHeadless`).
+    /// nothing else. `hours` are those of a month to invoice. A `headless` editor is never shown (`isHeadless`).
     init(
         app: AppModel, template: InvoiceTemplate?, editing: Invoice?, startingClientID: Int64? = nil,
-        headless: Bool = false
+        hours: HoursPrefill? = nil, headless: Bool = false
     ) {
         self.app = app
         self.template = template
         self.editing = editing
         self.startingClientID = startingClientID
+        self.hours = hours
         isHeadless = headless
         if let invoice = editing {
             clientID = invoice.clientID ?? 0
@@ -230,10 +242,11 @@ final class InvoiceEditorModel {
             qrEnabled = invoice.qrEnabled
             note = invoice.note
         } else {
-            // A new invoice is issued on the real today and supplied on the last day of the real current month,
-            // whichever year is shown and whatever a template says: the two days are the person's to change.
+            // A new invoice is issued on the real today and supplied on the last day of the real current month (of the
+            // month billed, for the hours of a month), whichever year is shown and whatever a template says: the two
+            // days are the person's to change.
             let today = app.today
-            let supply = today.endOfMonth
+            let supply = hours?.month.lastDay ?? today.endOfMonth
             clientID = template?.clientID ?? 0
             number = ""
             duzp = supply
@@ -251,29 +264,34 @@ final class InvoiceEditorModel {
     }
 
     /// The editor for what `request` asks for, or nil when there is nothing to edit: the invoice was deleted meanwhile,
-    /// or the request is the chooser. A template deleted meanwhile is a blank invoice. Throws `VaultError.locked`, and
-    /// what the database throws.
+    /// or the request is the chooser. A template deleted meanwhile is a blank invoice, and so, for the hours of a
+    /// month, is one that has no line in hours any more. Throws `VaultError.locked`, and what the database throws.
     static func opening(_ request: EditorRequest, in app: AppModel) async throws -> InvoiceEditorModel? {
         guard let database = app.database else { throw VaultError.locked }
         switch request {
         case .chooser:
             return nil
-        case .new(let templateID, let clientID):
+        case .new(let templateID, let clientID, let hours):
             var template: InvoiceTemplate?
             if let templateID {
-                template = try await database.templates().first { $0.id == templateID }
+                template = try await database.templates().first {
+                    $0.id == templateID && (hours == nil || $0.firstHourLine != nil)
+                }
             }
-            return InvoiceEditorModel(app: app, template: template, editing: nil, startingClientID: clientID)
-        case .edit(let id):
+            return InvoiceEditorModel(
+                app: app, template: template, editing: nil, startingClientID: clientID, hours: hours)
+        case .edit(let id, let hours):
             guard let invoice = try await database.invoice(id: id) else { return nil }
-            return InvoiceEditorModel(app: app, template: nil, editing: invoice)
+            return InvoiceEditorModel(app: app, template: nil, editing: invoice, hours: hours)
         }
     }
 
     // MARK: Loading
 
     /// Reads the clients, the supplier and the accounts, applies the client a new invoice starts with, and works the
-    /// invoice out. A failure to read is logged and shown (`loadFailed`).
+    /// invoice out. The hours of a month the editor was opened with are put into the invoice by the first load only:
+    /// into a new invoice before what it started with is taken, into a draft after it. A failure to read is logged and
+    /// shown (`loadFailed`).
     func load() async {
         do {
             try await readReferenceData()
@@ -285,12 +303,35 @@ final class InvoiceEditorModel {
         if !started {
             started = true
             applyStartingClient()
+            // A new invoice has its hours from the start: they are no change of the person's.
+            if editing == nil {
+                fillHours()
+            }
         }
         // The screen asks for missing rates once it shows the invoice: the editor does not wait for a download.
         await recompute(asking: false)
         if starting == nil {
             starting = inputs
+            // A draft is filled after what it started with is taken: the hours are a change that is not saved yet.
+            if editing?.status == .draft, fillHours() {
+                await recompute(asking: false)
+            }
         }
+    }
+
+    /// Puts the hours of the month into the first line in hours, with their price where the invoice is in the currency
+    /// of the rate (`EditableItem.fill(_:invoiceCurrency:)`), and says whether there was such a line. The one row of a
+    /// blank new invoice becomes that line, in the unit of the language of its client.
+    @discardableResult
+    private func fillHours() -> Bool {
+        guard let hours else { return false }
+        if editing == nil, template == nil {
+            items = [EditableItem.blank(unit: pickedClient?.language == .en ? "h" : "hod")]
+        }
+        guard let index = items.firstIndex(where: { HourLines.isHourUnit($0.unit) }) else { return false }
+        items[index].fill(hours, invoiceCurrency: terms?.currency)
+        filledMonth = hours.month
+        return true
     }
 
     /// Reads the clients, the supplier and the accounts, which the invoice takes its parties and its terms from. Throws
@@ -465,8 +506,9 @@ final class InvoiceEditorModel {
     }
 
     /// Whether something was typed or chosen since the editor started: what closing the editor would throw away. What
-    /// the editor itself starts with (the first client, the proposed number, and where that moves) is no change, and
-    /// neither is what was typed and typed back.
+    /// the editor itself starts with (the first client, the proposed number, and where that moves, and the hours of a
+    /// month in a new invoice) is no change, and neither is what was typed and typed back. The hours of a month put
+    /// into a draft are a change, unless the draft has them already.
     var hasChanges: Bool {
         guard let starting else { return false }
         var current = inputs

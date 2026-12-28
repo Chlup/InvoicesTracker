@@ -27,13 +27,13 @@ struct BudgetWindowTests {
     }
 
     /// The row of Rozpočet in the list of the sidebar: under the heading of the year with its five screens, the heading
-    /// "Evidence" with Odběratelé and Zůstatek v USD, and the heading "Nástroje" with Simulátor.
-    private static let sidebarRow = 11
+    /// "Evidence" with Odběratelé and Zůstatek v USD, and the heading "Nástroje" with Hodiny and Simulátor.
+    private static let sidebarRow = 12
 
     @Test func theScreenOpensFromTheSidebarAndShowsTheAverage() async throws {
         try await EditorFixture.with { f in
             try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
-                try await waitUntil { sidebarList(in: window)?.numberOfRows == 13 }
+                try await waitUntil { sidebarList(in: window)?.numberOfRows == 14 }
                 let list = try #require(sidebarList(in: window))
 
                 // As a click on the row selects it.
