@@ -28,9 +28,12 @@ import Observation
 ///   retires its model (`retire()`), which saves and loads nothing from then on.
 /// - A typed text stays in its field until editing ends, and is read key by key. Hours out of their range count as the
 ///   end of it and a fraction as its whole part; a text that is no number, or an empty one, keeps the hours there are.
-///   An emptied rate is one that is not entered. A text that is no rate keeps the rate there is, and once the typing
-///   has paused for `saveDelay` the field says so. A field that hands back the text it shows, with no key typed into
-///   it, changes nothing: SwiftUI does that as its editing ends.
+///   A field that hands back the text it shows, with no key typed into it, changes nothing: SwiftUI does that as its
+///   editing ends.
+/// - An emptied rate is one that is not entered. A text that is no rate changes nothing while the typing goes on, as it
+///   may be on its way to one. When the typing ends with it – it pauses for `saveDelay`, the field is left, an invoice
+///   is asked for, another month is shown, a new day comes or the app quits – the month has the rate again that it had
+///   before the edit, also when a readable beginning of the text was saved meanwhile (`takeBackRate()`).
 @MainActor
 @Observable
 final class HoursModel: SavesTypedInput {
@@ -80,13 +83,13 @@ final class HoursModel: SavesTypedInput {
     /// The text of the field of the selected day while it is edited. It goes whenever another day is selected.
     @ObservationIgnored private var typedDeviation: String?
 
-    /// The texts of the fields of the further hours and of the rate while they are edited. They belong to the month of
-    /// `loaded` and go when another one is loaded.
+    /// The text of the field of the further hours while it is edited. It belongs to the month of `loaded` and goes when
+    /// another one is loaded.
     @ObservationIgnored private var typedExtraHours: String?
-    @ObservationIgnored private var typedRate: String?
 
-    /// Whether the field of the rate says that its text is no rate.
-    @ObservationIgnored private var rateIsRefused = false
+    /// The edit of the rate, from the first key typed into its field until the field is left. It belongs to the month
+    /// of `loaded`, as `typedExtraHours` does.
+    @ObservationIgnored private var rateEdit: RateEdit?
 
     /// Whether the screen says that a change could not be saved.
     @ObservationIgnored private var saveFailed = false
@@ -129,6 +132,35 @@ final class HoursModel: SavesTypedInput {
         refusalTimer = DebounceTimer(wait: wait)
         knownToday = app.today
         selectedDay = app.today
+    }
+
+    /// An edit of the rate.
+    private struct RateEdit {
+        /// What the text means.
+        enum Reading {
+            /// A rate, or none when the field is empty.
+            case rate
+
+            /// No rate, while the typing goes on: the text may be on its way to one.
+            case unfinished
+
+            /// No rate, and the field says so.
+            case refused
+        }
+
+        /// The rate the month showed when the typing began, nil when none was entered.
+        let rateBefore: Int64?
+
+        var text: String
+        var reading = Reading.rate
+
+        /// Whether the edit has changed the rate of the month from `rateBefore`, and that was not taken back.
+        var hasChangedRate = false
+
+        /// Whether the month has a rate that the text no longer means: that of a readable beginning of it.
+        var leavesBeginning: Bool {
+            hasChangedRate && reading != .rate
+        }
     }
 
     // MARK: The month, the year and the day
@@ -181,7 +213,7 @@ final class HoursModel: SavesTypedInput {
     /// Shows `month`, after what was typed has been handed over to be saved now. The current month is followed from now
     /// on and has today selected; another one has no day selected. The month that is shown already keeps its day.
     private func show(_ month: YearMonth) {
-        dropTypedTexts()
+        endTyping()
         if month != self.month {
             selectedDay = month.contains(today) ? today : nil
             saveFailed = false
@@ -212,11 +244,13 @@ final class HoursModel: SavesTypedInput {
     }
 
     /// Takes a new day over: a screen that follows the current month selects today when a new month has come, and a
-    /// selected today moves on to the new day. What was typed for the day before is saved for it now.
+    /// selected today moves on to the new day. What was typed for the day before is saved for it now. A rate whose text
+    /// is none goes back to what it was, and the text stays in its field while the month does.
     private func followToday() {
         let before = knownToday
         guard today != before else { return }
         knownToday = today
+        takeBackRate()
         let entersNewMonth = pickedMonth == nil && !YearMonth(of: before).contains(today)
         if entersNewMonth || (selectedDay == before && month.contains(today)) {
             open(today)
@@ -245,8 +279,12 @@ final class HoursModel: SavesTypedInput {
         _ = await loadMonth()
     }
 
-    /// Loads the shown month and returns how that ended. The month is read again when another one was picked or a save
-    /// ended in the meantime.
+    /// Loads the shown month and returns how that ended. The month is read again when another one was picked in the
+    /// meantime.
+    ///
+    /// It is also read again when a save ended in the meantime. That is a safeguard: a read that came before the save
+    /// normally returns before the save has ended, while its changes still lie over what was read. Nothing promises
+    /// that order, though, and the other way round the older values would show, or go into an invoice (`act(_:)`).
     private func loadMonth() async -> LoadEnd {
         guard !isRetired else { return .dropped }
         app?.quitFlushes.register(self)
@@ -291,10 +329,13 @@ final class HoursModel: SavesTypedInput {
     }
 
     /// Shows `source`, which was read from `database`. The texts typed into the fields of another month, or of other
-    /// data, go: what they changed waits to be saved.
+    /// data, go, and what they changed in that month is saved now.
     private func take(_ source: HoursSource, from database: Database) {
-        if loaded?.month != source.month || loadedFrom !== database {
+        if loadedFrom !== database {
             dropTypedTexts()
+        } else if loaded?.month != source.month {
+            endTyping()
+            saveWithoutDelay()
         }
         loaded = source
         loadedFrom = database
@@ -303,9 +344,11 @@ final class HoursModel: SavesTypedInput {
         rebuild()
     }
 
-    /// Shows `errorText` in place of the data. The years to choose from stay, so that another one can be picked.
+    /// Shows `errorText` in place of the data, and saves what was typed. The years to choose from stay, so that another
+    /// one can be picked.
     private func showFailedLoad() {
-        dropTypedTexts()
+        endTyping()
+        saveWithoutDelay()
         loaded = nil
         loadedFrom = nil
         loadedFXState = nil
@@ -427,7 +470,7 @@ final class HoursModel: SavesTypedInput {
         else {
             return
         }
-        forgetTypedRate()
+        dropRateEdit()
         store(rate: option.templateRateMinor, of: option, in: source.month)
         rebuild()
         saveWithoutDelay()
@@ -436,34 +479,40 @@ final class HoursModel: SavesTypedInput {
     /// `text` has been typed into the field of the rate, which keeps it until editing ends. A rate above zero becomes
     /// the rate of the month, and of the later ones without a choice of their own, at once, and an empty field makes it
     /// one that is not entered. Any other text, and a rate at which the hours of the month come to more than an invoice
-    /// takes, keeps the rate there is, and the field says so once the typing has paused (`refuseRate()`).
+    /// takes, is no rate: nothing changes until the typing has paused, and then the field says so and the rate before
+    /// the edit holds again (`refuseRate()`). Every key starts the wait of the save again.
     func typeRate(_ text: String) {
         guard takesChanges, let source = shownSource(), let choice = Self.choice(in: source),
-            let field = data?.pay, typedRate != nil || text != field.rateText
+            let field = data?.pay, rateEdit != nil || text != field.rateText
         else {
             return
         }
-        typedRate = text
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            acceptRate()
-            if choice.rateMinor != nil {
-                store(rate: nil, of: choice.selected, in: source.month)
-            }
-        } else if let rate = Self.rate(from: text, for: source) {
-            acceptRate()
-            if choice.rateMinor != rate {
+        var edit = rateEdit ?? RateEdit(rateBefore: choice.rateMinor, text: text)
+        edit.text = text
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let rate = isEmpty ? nil : Self.rate(from: text, for: source)
+        if isEmpty || rate != nil {
+            refusalTimer.cancel()
+            edit.reading = .rate
+            if rate != choice.rateMinor {
+                edit.hasChangedRate = true
                 store(rate: rate, of: choice.selected, in: source.month)
             }
-        } else {
-            refuseRate()
+        } else if edit.reading != .refused {
+            edit.reading = .unfinished
+            refusalTimer.restart(after: saveDelay) {
+                await self.refuseRate()
+            }
         }
+        rateEdit = edit
+        saveAfterDelay()
         rebuild()
     }
 
     /// The person has left the field of the rate: it shows the rate again in place of what was typed, without the
-    /// refusal, and what waits is saved now.
+    /// refusal, and what waits is saved now. When the text was no rate, that is the rate before the edit.
     func endRateEditing() {
-        forgetTypedRate()
+        endRateEdit()
         rebuild()
         saveWithoutDelay()
     }
@@ -500,34 +549,60 @@ final class HoursModel: SavesTypedInput {
             currency: choice.selected.client.currency, rateMinor: rate)
     }
 
-    /// The text of the rate can be read, or is empty: the field says nothing, and nothing waits to say it.
-    private func acceptRate() {
-        refusalTimer.cancel()
-        rateIsRefused = false
+    /// The typing has paused with a text that is no rate: the rate before the edit holds again, the field says what it
+    /// takes, and what waits is saved. Before the pause the field says nothing, so that a text on its way to a rate,
+    /// such as "0" of "0,50", is never refused. A field that says so already goes on saying it.
+    private func refuseRate() async {
+        guard !isRetired, rateEdit?.reading == .unfinished else { return }
+        takeBackRate()
+        rateEdit?.reading = .refused
+        rebuild()
+        await saveAfterPause()
     }
 
-    /// The text of the rate is no rate. The field says so once the typing has paused for `saveDelay`, so that a text on
-    /// its way to a valid one, such as "0" of "0,50", never says it. A field that says so already goes on saying it.
-    private func refuseRate() {
-        guard !rateIsRefused else { return }
-        refusalTimer.restart(after: saveDelay) {
-            guard !self.isRetired, self.typedRate != nil else { return }
-            self.rateIsRefused = true
-            self.rebuild()
+    /// Gives the month the rate before the edit again when the text in the field is no rate but a readable beginning of
+    /// it has become the rate. A beginning that was never stored, and is not being stored, goes without a trace. In
+    /// place of one that was, the rate before is stored. The caller shows the result (`rebuild()`).
+    private func takeBackRate() {
+        guard let edit = rateEdit, edit.leavesBeginning else { return }
+        rateEdit?.hasChangedRate = false
+        guard takesChanges, let source = shownSource(), let choice = Self.choice(in: source) else { return }
+        var others = waiting
+        others.pay[source.month] = nil
+        let withoutEdit = self.source(with: others).flatMap(Self.choice(in:))
+        if withoutEdit?.selected.id == choice.selected.id, withoutEdit?.rateMinor == edit.rateBefore {
+            waiting = others
+        } else if choice.rateMinor != edit.rateBefore {
+            store(rate: edit.rateBefore, of: choice.selected, in: source.month)
         }
     }
 
-    /// Drops what was typed as the rate, with its refusal, also one that waits for the typing to pause.
-    private func forgetTypedRate() {
-        typedRate = nil
-        acceptRate()
+    /// Ends the edit of the rate, after a text that is no rate has been taken back (`takeBackRate()`).
+    private func endRateEdit() {
+        takeBackRate()
+        dropRateEdit()
     }
 
-    /// Drops what was typed into the fields. What it changed stays, and waits to be saved.
+    /// Drops the edit of the rate, with its refusal, also one that waits for the typing to pause. What the edit changed
+    /// stays.
+    private func dropRateEdit() {
+        rateEdit = nil
+        refusalTimer.cancel()
+    }
+
+    /// Ends the typing into all fields. What was typed as hours stays and waits to be saved, and so does a rate, unless
+    /// the text in its field is none (`endRateEdit()`). The caller saves it.
+    private func endTyping() {
+        typedDeviation = nil
+        typedExtraHours = nil
+        endRateEdit()
+    }
+
+    /// Drops what was typed into the fields, on data that is no longer open. What it changed is left as it is.
     private func dropTypedTexts() {
         typedDeviation = nil
         typedExtraHours = nil
-        forgetTypedRate()
+        dropRateEdit()
     }
 
     // MARK: The invoice
@@ -541,7 +616,7 @@ final class HoursModel: SavesTypedInput {
         guard !isActing, let month = loaded?.month else { return }
         isActing = true
         defer { isActing = false }
-        dropTypedTexts()
+        endTyping()
         saveFailed = false
         rebuild()
         await saveNow()
@@ -574,6 +649,11 @@ final class HoursModel: SavesTypedInput {
     /// The data of the loaded month as the screen shows it: with the changes that are being written and those that wait
     /// over it. Changes made on other data are not in it. Nil while nothing is loaded.
     private func shownSource() -> HoursSource? {
+        source(with: waiting)
+    }
+
+    /// The data of the loaded month as it would be shown if `waiting` were the changes that wait.
+    private func source(with waiting: HoursChanges) -> HoursSource? {
         guard var source = loaded else { return nil }
         if let running, running.database === loadedFrom {
             source = running.changes.applied(to: source)
@@ -593,8 +673,8 @@ final class HoursModel: SavesTypedInput {
         let built = HoursBuilder.build(
             HoursInput(
                 today: today, source: source, selectedDay: selectedDay, typedDeviation: typedDeviation,
-                typedExtraHours: typedExtraHours, typedRate: typedRate, rateIsRefused: rateIsRefused,
-                saveFailed: saveFailed))
+                typedExtraHours: typedExtraHours, typedRate: rateEdit?.text,
+                rateIsRefused: rateEdit?.reading == .refused, saveFailed: saveFailed))
         if built != data {
             data = built
         }
@@ -602,9 +682,10 @@ final class HoursModel: SavesTypedInput {
 
     // MARK: Saving
 
-    /// Whether a change is not written yet: one that waits to be saved, or a save that runs.
+    /// Whether a change is not written yet: one that waits to be saved, a save that runs, or a rate that is to be taken
+    /// back because the text in its field is none.
     var hasUnsavedInput: Bool {
-        !waiting.isEmpty || writeTask != nil
+        !waiting.isEmpty || writeTask != nil || rateEdit?.leavesBeginning == true
     }
 
     /// Whether the screen can be changed: something is loaded, and the data it was read from is still open. A retired
@@ -621,30 +702,53 @@ final class HoursModel: SavesTypedInput {
         changesBelongTo = loadedFrom
         edit(&waiting)
         saveFailed = false
-        saveTimer.restart(after: saveDelay) {
-            await self.saveNow()
-        }
+        saveAfterDelay()
+    }
+
+    /// Saves what waits `saveDelay` from now, in place of a save that waited already.
+    private func saveAfterDelay() {
+        restartSave(after: saveDelay)
     }
 
     /// Saves what waits as soon as it can, without waiting out the delay.
     private func saveWithoutDelay() {
+        restartSave(after: .zero)
+    }
+
+    private func restartSave(after delay: Duration) {
         guard !waiting.isEmpty else { return }
-        saveTimer.restart(after: .zero) {
-            await self.saveNow()
+        saveTimer.restart(after: delay) {
+            await self.saveAfterPause()
         }
+    }
+
+    /// Saves what waits once an earlier save has ended, unless a rate is being typed whose text is none for now and has
+    /// changed the rate before: the next key or the end of that typing saves (`typeRate(_:)`, `refuseRate()`,
+    /// `endRateEditing()`), so that the total does not jump back under the hands of the person.
+    private func saveAfterPause() async {
+        while let earlier = writeTask {
+            _ = await earlier.value
+        }
+        guard rateEdit?.leavesBeginning != true else { return }
+        await saveNow()
     }
 
     /// Writes the changes that wait into the data they were made on, and returns when they are written. The end of the
     /// wait calls this, as do leaving a field, a day, a month or the screen, the choice of a template, a button of the
-    /// invoice and a quit. When a save already runs, this waits for it and then saves what has come since. Changes
-    /// whose data is no longer open are dropped instead (`dropChanges()`). When the changes cannot be stored, the month
-    /// is loaded again. A model whose app has gone writes nothing, and a retired model does nothing.
+    /// invoice and a quit. When a save already runs, this waits for it and then saves what has come since. A rate whose
+    /// text is none is taken back first (`takeBackRate()`), so that a quit in the middle of the typing does not leave
+    /// its beginning. Changes whose data is no longer open are dropped instead (`dropChanges()`). When the changes
+    /// cannot be stored, the month is loaded again. A model whose app has gone writes nothing, and a retired model does
+    /// nothing.
     func saveNow() async {
         saveTimer.cancel()
         while let earlier = writeTask {
             _ = await earlier.value
         }
-        guard !isRetired, !waiting.isEmpty else { return }
+        guard !isRetired else { return }
+        takeBackRate()
+        rebuild()
+        guard !waiting.isEmpty else { return }
         guard let app, let database = changesBelongTo, app.database === database else {
             dropChanges()
             return
@@ -705,7 +809,7 @@ final class HoursModel: SavesTypedInput {
             typedExtraHours = nil
         }
         if changes.pay[month] != nil, waiting.pay[month] == nil {
-            forgetTypedRate()
+            dropRateEdit()
         }
     }
 
@@ -736,76 +840,5 @@ final class HoursModel: SavesTypedInput {
     func retire() {
         isRetired = true
         dropChanges()
-    }
-}
-
-// MARK: - The changes
-
-/// The changes of the hours and of the pay that are not stored yet, the newest one of each day and month.
-private nonisolated struct HoursChanges: Sendable {
-    /// The new rows of pay, by their month.
-    var pay: [YearMonth: WorkPay] = [:]
-
-    /// The new deviations, by day.
-    var days: [CivilDate: WorkDayChange] = [:]
-
-    /// The new further hours, by month.
-    var months: [YearMonth: WorkMonthChange] = [:]
-
-    var isEmpty: Bool {
-        pay.isEmpty && days.isEmpty && months.isEmpty
-    }
-
-    /// The changes as `Database.saveWork(pay:days:months:)` takes them, the oldest month or day first.
-    var payRows: [WorkPay] {
-        pay.values.sorted { $0.month < $1.month }
-    }
-
-    var dayChanges: [WorkDayChange] {
-        days.values.sorted { $0.day < $1.day }
-    }
-
-    var monthChanges: [WorkMonthChange] {
-        months.values.sorted { $0.month < $1.month }
-    }
-
-    /// What `source` is once the changes are stored, by the rules of `Database.saveWork(pay:days:months:)`: the rows of
-    /// pay come first, then the days and then the further hours, zero hours remove what there is, and the pay of a
-    /// change is fixed only when none holds in its month. The hours of other months than that of `source` change only
-    /// its years and its pay. A source that has the changes already stays as it is.
-    func applied(to source: HoursSource) -> HoursSource {
-        var result = source
-        for row in payRows {
-            result.pay.removeAll { $0.month == row.month }
-            result.pay.append(row)
-        }
-        for change in dayChanges {
-            if source.month.contains(change.day) {
-                result.deviations[change.day] = change.hours == 0 ? nil : change.hours
-            }
-            result.takeEntry(hours: change.hours, year: change.day.year, fixing: change.fixing)
-        }
-        for change in monthChanges {
-            if change.month == source.month {
-                result.extraHours = change.hours
-            }
-            result.takeEntry(hours: change.hours, year: change.month.year, fixing: change.fixing)
-        }
-        result.pay.sort { $0.month < $1.month }
-        return result
-    }
-}
-
-private nonisolated extension HoursSource {
-    /// Lists `year` among the years with hours and fixes the pay `fixing` when none holds in its month, unless the
-    /// entry has no `hours`. A year whose last hours are gone stays listed until the next load.
-    mutating func takeEntry(hours: Int, year: Int, fixing: WorkPay?) {
-        guard hours != 0 else { return }
-        if !yearsWithHours.contains(year) {
-            yearsWithHours = (yearsWithHours + [year]).sorted()
-        }
-        if let fixing, !pay.contains(where: { $0.month <= fixing.month }) {
-            pay.append(fixing)
-        }
     }
 }
