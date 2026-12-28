@@ -92,8 +92,11 @@ nonisolated enum RateMenuBuilder {
     /// (`AppModel.levyComparison(year:)`), shown on the items where both methods can be chosen and the year has
     /// payments in other currencies: a comparison read before the year lost its uniform rate is left out. `today` is
     /// the day of the app, which decides what the menu says of a current year that cannot use its rate yet.
+    /// `changesOnlyHours` is for the menu opened on Hodiny, where the choice for a year without payments in other
+    /// currencies still changes the estimate in crowns.
     static func content(
-        state: YearFXState, comparison: (daily: Int64, uniform: Int64)?, today: CivilDate
+        state: YearFXState, comparison: (daily: Int64, uniform: Int64)?, today: CivilDate,
+        changesOnlyHours: Bool = false
     ) -> RateMenuContent {
         let year = state.year
         let compared = state.uniform.isReady && state.hasForeignPayments ? comparison : nil
@@ -107,7 +110,8 @@ nonisolated enum RateMenuBuilder {
             comparison: compared.map { levies(of: $0.uniform, against: $0.daily) },
             isChecked: state.effective == .uniform, isEnabled: state.uniform.isReady)
         return RateMenuContent(
-            heading: heading(year: year), items: [daily, uniform], footer: footer(of: state, today: today))
+            heading: heading(year: year), items: [daily, uniform],
+            footer: footer(of: state, today: today, changesOnlyHours: changesOnlyHours))
     }
 
     // MARK: Helpers
@@ -141,13 +145,15 @@ nonisolated enum RateMenuBuilder {
         return "odvody " + CzechFormat.wholeKc(levies) + " · " + compared
     }
 
-    /// The note under the items: that the choice changes nothing in a year without payments in other currencies, that
-    /// the year is computed at the daily rates until it has its uniform rate, or what the choice applies to. A
-    /// computed rate adds that it gets more exact, or, over all 12 months, that it should match the GFŘ rate.
-    private static func footer(of state: YearFXState, today: CivilDate) -> String {
+    /// The note under the items: that the choice changes nothing in a year without payments in other currencies, or
+    /// only the estimate on Hodiny (`changesOnlyHours`), that the year is computed at the daily rates until it has its
+    /// uniform rate, or what the choice applies to. A computed rate adds that it gets more exact, or, over all 12
+    /// months, that it should match the GFŘ rate.
+    private static func footer(of state: YearFXState, today: CivilDate, changesOnlyHours: Bool) -> String {
         let year = state.year
         guard state.hasForeignPayments else {
-            return "V roce \(year) nepřišla žádná platba v cizí měně – volba nic nemění."
+            let effect = changesOnlyHours ? "změní jen odhad v Kč tady v Hodinách" : "nic nemění"
+            return "V roce \(year) nepřišla žádná platba v cizí měně – volba \(effect)."
         }
         guard state.uniform.isReady else {
             if state.chosen == .uniform {

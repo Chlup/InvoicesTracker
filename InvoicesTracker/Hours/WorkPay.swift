@@ -26,8 +26,9 @@ nonisolated struct WorkDayChange: Hashable, Sendable {
     /// The hours the day differs from its regular ones (`WorkHours.deviationRange(on:)`). Zero removes the deviation.
     var hours: Int
 
-    /// The pay of the day's month as the person sees it. It is stored with a deviation that is not zero when no row of
-    /// pay is in that month or before it, so that a later change of a template does not change the month.
+    /// The pay the day's month has without a rate that is just being typed. It is stored with a deviation that is not
+    /// zero when no row of pay is in that month or before it, so that a later change of a template does not change the
+    /// month.
     var fixing: WorkPay?
 }
 
@@ -39,8 +40,8 @@ nonisolated struct WorkMonthChange: Hashable, Sendable {
     /// The further hours of the month (`WorkHours.extraHoursRange`). Zero removes them.
     var hours: Int
 
-    /// The pay of the month as the person sees it. It is stored with hours that are not zero when no row of pay is in
-    /// the month or before it, so that a later change of a template does not change the month.
+    /// The pay the month has without a rate that is just being typed. It is stored with hours that are not zero when
+    /// no row of pay is in the month or before it, so that a later change of a template does not change the month.
     var fixing: WorkPay?
 }
 

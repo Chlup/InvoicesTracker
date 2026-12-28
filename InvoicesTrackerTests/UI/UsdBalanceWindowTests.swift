@@ -37,7 +37,7 @@ struct UsdBalanceWindowTests {
         try await EditorFixture.with { f in
             try await Self.keepDollars(of: f)
             try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
-                try await waitUntil { sidebarList(in: window)?.numberOfRows == 13 }
+                try await waitUntil { sidebarList(in: window)?.numberOfRows == 14 }
                 let list = try #require(sidebarList(in: window))
 
                 // As a click on the row selects it.

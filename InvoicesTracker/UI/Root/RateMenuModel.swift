@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// The model of the menu of the rate capsule (`RateCapsule`): how its year, the year shown or on Zůstatek v USD the one
-/// chosen there, converts its income in other currencies, with the levies of the year with each conversion, and the
-/// choice between the daily ČNB rates and the uniform rate of the year (`RateMenuBuilder`).
+/// The model of the menu of the rate capsule (`RateCapsule`): how its year, the year shown or on Zůstatek v USD and
+/// Hodiny the one chosen there, converts its income in other currencies, with the levies of the year with each
+/// conversion, and the choice between the daily ČNB rates and the uniform rate of the year (`RateMenuBuilder`).
 ///
 /// The menu is made when it opens. It shows at once what the window has read of the year (`AppModel.shownYearFX`), then
 /// reads the year itself with the levies of each conversion (`AppModel.levyComparison(year:)`), which are worked out
@@ -22,6 +22,9 @@ final class RateMenuModel {
 
     /// The year the menu is about when it is not the year shown, nil when it follows the year shown.
     private let fixedYear: Int?
+
+    /// The screen the menu was opened on, whose own year a choice changes.
+    private let screen: Screen
 
     /// The heading, the choices and the note, or nil until the year has been read (the window had not read it yet
     /// when the menu opened) and after a load that failed.
@@ -43,14 +46,16 @@ final class RateMenuModel {
     /// How many loads have started. Only the latest one may show its result.
     @ObservationIgnored private var loadsStarted = 0
 
-    /// The menu of `year`, or of the year shown, following it, when `year` is nil.
-    init(app: AppModel, year: Int? = nil) {
+    /// The menu of `year`, or of the year shown, following it, when `year` is nil, opened on `screen`, or on the
+    /// screen shown when `screen` is nil.
+    init(app: AppModel, year: Int? = nil, screen: Screen? = nil) {
         self.app = app
         fixedYear = year
+        self.screen = screen ?? app.screen
         self.year = year ?? app.asOf.year
-        let read = year.flatMap { app.usdBalanceModel.fxState(year: $0) } ?? app.shownYearFX
+        let read = year.flatMap { app.ownScreenFXState(year: $0) } ?? app.shownYearFX
         if let known = read, known.year == self.year {
-            content = RateMenuBuilder.content(state: known, comparison: nil, today: app.today)
+            content = content(of: known, comparison: nil)
         }
     }
 
@@ -85,7 +90,7 @@ final class RateMenuModel {
         }
         guard thisLoad == loadsStarted else { return }
         year = shownYear
-        content = RateMenuBuilder.content(state: state, comparison: comparison, today: app.today)
+        content = content(of: state, comparison: comparison)
         errorText = nil
     }
 
@@ -101,12 +106,16 @@ final class RateMenuModel {
         defer { isChoosing = false }
         let change = await app.setFXMethod(method, year: year)
         if change.isStored {
-            if fixedYear != nil {
-                await app.usdBalanceModel.loadFXStates()
-            }
+            await app.reloadOwnScreenFX(of: screen)
             await app.loadShownYearFX()
         }
         choiceFailure = change.failureText
         return choiceFailure == nil
+    }
+
+    /// The heading, the choices and the note of the menu for the year in `state`.
+    private func content(of state: YearFXState, comparison: (daily: Int64, uniform: Int64)?) -> RateMenuContent {
+        RateMenuBuilder.content(
+            state: state, comparison: comparison, today: app.today, changesOnlyHours: screen == .hours)
     }
 }

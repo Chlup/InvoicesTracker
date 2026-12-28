@@ -51,7 +51,7 @@ struct PreliminaryRateNoticeWindowTests {
     }
 
     /// The notice is under the banner of Přehled, Faktury, Zálohy a odpočty, Výpočet, Odhad odvodů and Rozpočet, and
-    /// on Zůstatek v USD, which has one for each of its years, but not on Odběratelé, Simulátor, Import and
+    /// on Zůstatek v USD, which has one for each of its years, but not on Odběratelé, Hodiny, Simulátor, Import and
     /// Nastavení.
     @Test func theNoticeIsOnTheScreensTheRateAffectsAndOnNoOther() async throws {
         try await EditorFixture.with { f in

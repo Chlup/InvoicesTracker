@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The toolbar of the window, the same on every screen but for the year menu and the rate capsule of Zůstatek v USD,
-/// which follow the year chosen there: the back arrow while the invoice editor is shown, the year menu, the rate
-/// capsule with how the year converts its income in other currencies (`RateCapsule`), and Nová faktura, which is in the
-/// accent of the design (`Palette.accent`) whatever accent the system has. The toolbar itself stays native.
+/// The toolbar of the window, the same on every screen but for the year menu and the rate capsule of Zůstatek v USD
+/// and Hodiny, which follow the year chosen there: the back arrow while the invoice editor is shown, the year menu,
+/// the rate capsule with how the year converts its income in other currencies (`RateCapsule`), and Nová faktura, which
+/// is in the accent of the design (`Palette.accent`) whatever accent the system has. The toolbar itself stays native.
 ///
 /// There is no control for the day the screens report as of. The current year is reported through the last day of the
 /// current month automatically (`AsOfState`), and the year menu is the only choice: a year that is over is shown as a
-/// whole, and the current year returns to the automatic day.
+/// whole, and the current year returns to the automatic day. Zůstatek v USD and Hodiny choose a year of their own in
+/// the same place, which leaves the year of the app alone.
 struct MainToolbar: ToolbarContent {
     let model: AppModel
 
@@ -22,13 +23,19 @@ struct MainToolbar: ToolbarContent {
                 .help("Zpět na faktury")
             }
         }
-        if model.screen != .usdBalance {
-            ToolbarItemGroup(placement: .primaryAction) {
-                yearMenu
+        if model.screen == .usdBalance {
+            if !model.usdBalanceModel.years.isEmpty {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    usdYearMenu
+                }
             }
-        } else if !model.usdBalanceModel.years.isEmpty {
+        } else if model.screen == .hours {
             ToolbarItemGroup(placement: .primaryAction) {
-                usdYearMenu
+                yearMenu(model.hoursModel.years, selection: hoursYearSelection)
+            }
+        } else {
+            ToolbarItemGroup(placement: .primaryAction) {
+                yearMenu(model.years, selection: yearSelection)
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -46,11 +53,11 @@ struct MainToolbar: ToolbarContent {
 
     // MARK: The year
 
-    /// "2026 ⌄": the years newest first, with a check mark at the selected one.
-    private var yearMenu: some View {
+    /// "2026 ⌄": `years`, newest first, with a check mark at the one of `selection`.
+    private func yearMenu(_ years: [Int], selection: Binding<Int>) -> some View {
         Menu {
-            Picker("Rok", selection: yearSelection) {
-                ForEach(model.years, id: \.self) { year in
+            Picker("Rok", selection: selection) {
+                ForEach(years, id: \.self) { year in
                     Text(verbatim: String(year))
                         .tag(year)
                 }
@@ -58,14 +65,19 @@ struct MainToolbar: ToolbarContent {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Text(verbatim: String(model.asOf.year))
+            Text(verbatim: String(selection.wrappedValue))
                 .fontWeight(.semibold)
         }
-        .accessibilityLabel("Rok \(String(model.asOf.year))")
+        .accessibilityLabel("Rok \(String(selection.wrappedValue))")
     }
 
     private var yearSelection: Binding<Int> {
         Binding(get: { model.asOf.year }, set: { model.selectYear($0) })
+    }
+
+    /// The year of the month of Hodiny, the screen's own choice.
+    private var hoursYearSelection: Binding<Int> {
+        Binding(get: { model.hoursModel.month.year }, set: { model.hoursModel.selectYear($0) })
     }
 
     /// The year of Zůstatek v USD in the place of the year menu: "Vše" and the years in which dollars came, newest

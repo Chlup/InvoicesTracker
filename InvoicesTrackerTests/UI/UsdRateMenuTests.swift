@@ -186,7 +186,7 @@ struct UsdRateMenuTests {
         defer { removeTemporaryDirectory(directory) }
         let (app, database) = try await makeApp(in: directory)
         #expect(app.asOf.year == 2026)
-        let menu = RateMenuModel(app: app, year: 2025)
+        let menu = RateMenuModel(app: app, year: 2025, screen: .usdBalance)
 
         await menu.load()
 
