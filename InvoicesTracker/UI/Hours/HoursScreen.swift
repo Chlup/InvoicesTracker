@@ -7,10 +7,15 @@ private nonisolated enum HoursScreenMetrics {
 
     /// The space between the row of months and the link back to the current month.
     static let monthRowSpacing: CGFloat = 12
+
+    /// The least width of the calendar beside which the detail of the day and the list of deviations stand.
+    static let calendarMinimumWidth: CGFloat = 540
 }
 
 /// Hodiny: how many hours of a month to bill and what they come to. From the top: the row of the months of the shown
-/// year, with the link back to the current month while another one is shown, the result card (`HoursResultCard`) and
+/// year, with the link back to the current month while another one is shown, the result card (`HoursResultCard`), the
+/// calendar of the month (`MonthCalendar`) with the detail of the open day (`HoursDayPanel`) and the list of deviations
+/// (`HoursDeviationList`) in a column beside it, or under it where the calendar would be narrower than 540 points, and
 /// the note on how the hours are counted.
 /// The title and the line under it are the shell's. The texts are the builder's (`HoursBuilder`) and `HoursText`'s; a
 /// load that fails shows its line in place of the page under the row of months, so that another month can be chosen.
@@ -71,6 +76,18 @@ struct HoursScreen: View {
     private func content(of model: HoursModel) -> some View {
         if let data = model.data {
             HoursResultCard(data: data, model: model)
+            SidePanelLayout(
+                sideWidth: DetailPanelMetrics.width, mainMinimumWidth: HoursScreenMetrics.calendarMinimumWidth,
+                spacing: DesignMetrics.cardSpacing
+            ) {
+                MonthCalendar(data: data.calendar) { model.selectDay($0) }
+                VStack(alignment: .leading, spacing: DesignMetrics.cardSpacing) {
+                    if let day = data.day {
+                        HoursDayPanel(day: day, model: model)
+                    }
+                    HoursDeviationList(data: data.deviations) { model.selectDay($0) }
+                }
+            }
             Note(.info, text: data.note)
         } else if let errorText = model.errorText {
             Text(verbatim: errorText)

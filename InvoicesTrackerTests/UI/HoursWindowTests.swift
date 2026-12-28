@@ -13,6 +13,8 @@ import Testing
 /// - The result card shows the hours of the month, the pay, the tiles, the further hours and the invoice buttons. The
 ///   further hours and the rate are typed and stay with their month, the menu chooses a template, and a button opens
 ///   the invoice with the hours or says why it cannot.
+/// - The calendar opens a day and closes it, the field of a day is typed into, stepped and chosen and stays with its
+///   day, and the list of deviations opens its days.
 /// - The page fits the least window and a large one, also with the widest sidebar.
 ///
 /// The controls are found by what VoiceOver reads them as, and pressed as VoiceOver presses them. In every expected
@@ -416,7 +418,7 @@ struct HoursWindowTests {
     /// Return can come before the screen has been drawn again with the key that was typed, and the field must not then
     /// take the text from before the key back.
     @Test(arguments: [false, true])
-    func returnKeepsWhatIsTypedInTheFurtherHoursAndTheRate(redrawnFirst: Bool) async throws {
+    func returnKeepsWhatIsTypedInAField(redrawnFirst: Bool) async throws {
         try await whileTypingAlone {
             try await EditorFixture.with { f in
                 f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
@@ -450,6 +452,20 @@ struct HoursWindowTests {
                         try await layOut(window)
                         #expect(rate.stringValue == "20,00")
                         #expect(try await storedRate(f, month: "2026-10") == 2_000)
+
+                        // The 17th of October is a Saturday.
+                        let day = try #require(hourField(labelled: Self.weekendField, in: window))
+                        try type("3", into: day, in: window)
+                        if redrawnFirst {
+                            try await layOut(window)
+                        }
+
+                        try pressReturn(in: day)
+
+                        try await waitUntil { !model.hasUnsavedInput }
+                        try await layOut(window)
+                        #expect(day.stringValue == "+3")
+                        #expect(try await storedDay(f, "2026-10-17") == 3)
                     }
                 }
             }
@@ -768,7 +784,280 @@ struct HoursWindowTests {
         }
     }
 
+    // MARK: The calendar, the day and the list
+
+    @Test func aClickOnADayOpensItAndASecondClickClosesIt() async throws {
+        try await EditorFixture.with { f in
+            try await f.database.saveWork(
+                pay: [], days: [WorkDayChange(day: civilDate("2026-10-01"), hours: 2)], months: [])
+            await f.app.didWrite()
+            try await withAppWindow(of: f.app, size: AppWindowSize.large) { window in
+                let model = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    let wednesday = "středa 7.\u{00A0}října, odpracováno 8\u{00A0}h"
+                    try await waitUntil { accessibilityButton(labelled: wednesday, in: window) != nil }
+
+                    try press(wednesday, in: window)
+
+                    try await waitUntil {
+                        accessibilityElement(labelled: "Středa 7.\u{00A0}10.\u{00A0}2026", in: window) != nil
+                    }
+                    #expect(containerLabels(in: window).contains("Detail dne"))
+                    #expect(
+                        accessibilityButton(labelled: wednesday, in: window)?.isAccessibilitySelected?() == true)
+
+                    try press(wednesday, in: window)
+
+                    try await waitUntil { !containerLabels(in: window).contains("Detail dne") }
+                    #expect(
+                        accessibilityButton(labelled: wednesday, in: window)?.isAccessibilitySelected?() == false)
+
+                    try press(wednesday, in: window)
+                    try await waitUntil { containerLabels(in: window).contains("Detail dne") }
+
+                    try press("Zavřít detail", in: window)
+
+                    try await waitUntil { !containerLabels(in: window).contains("Detail dne") }
+                    #expect(model.data?.day == nil)
+
+                    let row = try #require(accessibilityElement(labelStartingWith: "čt 1.", in: window))
+                    _ = row.accessibilityPerformPress?()
+
+                    try await waitUntil {
+                        accessibilityElement(labelled: "Čtvrtek 1.\u{00A0}10.\u{00A0}2026", in: window) != nil
+                    }
+                    #expect(model.data?.deviations.rows.first?.isSelected == true)
+                }
+            }
+        }
+    }
+
+    @Test func theHoursOfADayAreTypedSteppedAndChosen() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    model.selectDay(civilDate("2026-10-07"))
+                    // Until the window is drawn again, the field of today still stands where the one of the day comes.
+                    try await layOut(window)
+                    try await withAccessibilityElements {
+                        let label = Self.workingDayField
+                        try await waitUntil { hourField(labelled: label, in: window) != nil }
+                        let field = try #require(hourField(labelled: label, in: window))
+                        #expect(field.stringValue == "0")
+
+                        try type("\u{2212}4", into: field, in: window)
+
+                        try await waitUntil { model.data?.day?.hours == "4\u{00A0}h" }
+                        try await waitUntil {
+                            frameOfText(startingWith: "K fakturaci za říjen 2026, 172\u{00A0}h, ", in: window) != nil
+                        }
+                        #expect(try await storedDay(f, "2026-10-07") == 0)
+                        #expect(window.makeFirstResponder(nil))
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedDay(f, "2026-10-07") == -4)
+
+                        try press("Přidat hodinu", in: window)
+                        try await waitUntil { field.stringValue == "\u{2212}3" }
+                        try press("Ubrat hodinu", in: window)
+                        try await waitUntil { field.stringValue == "\u{2212}4" }
+
+                        try press("Volno", in: window)
+
+                        try await waitUntil { field.stringValue == "\u{2212}8" }
+                        #expect(accessibilityButton(labelled: "Volno", in: window)?.isAccessibilitySelected?() == true)
+                        try await waitUntil {
+                            accessibilityButton(labelled: "Ubrat hodinu", in: window)?.isAccessibilityEnabled?()
+                                == false
+                        }
+                        #expect(
+                            accessibilityButton(labelled: "Přidat hodinu", in: window)?.isAccessibilityEnabled?()
+                                == true)
+
+                        try type("16", into: field, in: window)
+                        try await waitUntil {
+                            accessibilityButton(labelled: "Přidat hodinu", in: window)?.isAccessibilityEnabled?()
+                                == false
+                        }
+
+                        try type("1,5", into: field, in: window)
+
+                        let hint = "Zapisují se jen celé hodiny, počítá se +1\u{00A0}h."
+                        try await waitUntil { showsText(hint, in: window) }
+                        #expect(field.stringValue == "1,5")
+                        #expect(window.makeFirstResponder(nil))
+                        try await waitUntil { field.stringValue == "+1" }
+                        try await waitUntil { !showsText(hint, in: window) }
+                        try await waitUntil { !model.hasUnsavedInput }
+                        #expect(try await storedDay(f, "2026-10-07") == 1)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A click on a day leaves the focus in the field of the day before, which SwiftUI may ask for its text as its
+    /// editing ends.
+    @Test func whatIsTypedStaysWithItsDay() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    model.selectDay(civilDate("2026-10-07"))
+                    // Until the window is drawn again, the field of today still stands where the one of the day comes.
+                    try await layOut(window)
+                    try await withAccessibilityElements {
+                        let label = Self.workingDayField
+                        try await waitUntil { hourField(labelled: label, in: window) != nil }
+                        try type("3", into: try #require(hourField(labelled: label, in: window)), in: window)
+
+                        try press("čtvrtek 8.\u{00A0}října, odpracováno 8\u{00A0}h", in: window)
+
+                        try await waitUntil { model.data?.day?.day == civilDate("2026-10-08") }
+                        try await layOut(window)
+                        try await waitUntil { hourField(labelled: label, in: window)?.stringValue == "0" }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(hourField(labelled: label, in: window)?.stringValue == "0")
+                        #expect(try await storedDay(f, "2026-10-07") == 3)
+                        #expect(try await storedDay(f, "2026-10-08") == 0)
+
+                        try type("2", into: try #require(hourField(labelled: label, in: window)), in: window)
+
+                        try press("Září 2026", in: window)
+
+                        try await waitUntil { model.data?.calendar.heading == "Září 2026" }
+                        try await layOut(window)
+                        try press("úterý 8.\u{00A0}září, odpracováno 8\u{00A0}h", in: window)
+                        try await waitUntil { hourField(labelled: label, in: window)?.stringValue == "0" }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(hourField(labelled: label, in: window)?.stringValue == "0")
+                        #expect(try await storedDay(f, "2026-10-08") == 2)
+                        #expect(try await storedDay(f, "2026-09-08") == 0)
+                    }
+                }
+            }
+        }
+    }
+
+    /// At midnight the selected today moves on without a click, while the field still has the focus.
+    @Test func whatIsTypedStaysWithItsDayOverMidnight() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    try await withAccessibilityElements {
+                        let label = Self.weekendField
+                        try await waitUntil { hourField(labelled: label, in: window) != nil }
+                        try type("3", into: try #require(hourField(labelled: label, in: window)), in: window)
+
+                        f.clock.set(localNoon(2026, 10, 18))
+                        f.app.handleDayChanged(civilDate("2026-10-18"))
+
+                        try await waitUntil { model.data?.day?.day == civilDate("2026-10-18") }
+                        try await layOut(window)
+                        try await waitUntil { hourField(labelled: label, in: window)?.stringValue == "0" }
+                        #expect(window.makeFirstResponder(nil))
+                        try await layOut(window)
+                        await model.saveNow()
+                        #expect(try await storedDay(f, "2026-10-17") == 3)
+                        #expect(try await storedDay(f, "2026-10-18") == 0)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theDayStaysInItsPlaceWhileItIsTypedInto() async throws {
+        try await whileTypingAlone {
+            try await EditorFixture.with { f in
+                f.app.hoursModel = HoursModel(app: f.app, saveDelay: .seconds(3600))
+                try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                    let model = try await showHours(of: f.app, in: window)
+                    model.selectDay(civilDate("2026-10-07"))
+                    // Until the window is drawn again, the field of today still stands where the one of the day comes.
+                    try await layOut(window)
+                    try await withAccessibilityElements {
+                        let label = Self.workingDayField
+                        try await waitUntil { hourField(labelled: label, in: window) != nil }
+                        let field = try #require(hourField(labelled: label, in: window))
+                        try type("1", into: field, in: window)
+                        for (key, hint) in [("", false), (",", false), ("5", true)] {
+                            if !key.isEmpty {
+                                try append(key, to: field)
+                            }
+                            try await layOut(window)
+                            #expect(field.currentEditor() != nil, "\(key)")
+                            #expect(hourField(labelled: label, in: window) === field, "\(key)")
+                            #expect(model.data?.day?.hintIsAttention == hint, "\(key)")
+                        }
+                        #expect(field.stringValue == "1,5")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theCalendarHasRoomForSixWeeks() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                let model = try await showHours(of: f.app, in: window)
+                model.selectMonth(8)
+                try await waitUntil { model.data?.calendar.heading == "Srpen 2026" }
+                try await expectSettled(window) { windowLayoutProblems(in: window) + viewsOutside(window) }
+                try await withAccessibilityElements {
+                    let data = try #require(model.data?.calendar)
+                    #expect(data.leadingBlanks + data.days.count == 36)
+                    try await waitUntil { frameOfCard(labelled: "Kalendář měsíce", in: window) != nil }
+                    let card = try #require(frameOfCard(labelled: "Kalendář měsíce", in: window))
+                    for day in data.days {
+                        let button = try #require(accessibilityButton(labelled: day.accessibilityLabel, in: window))
+                        let frame = try #require(button.accessibilityFrame?())
+                        #expect(card.contains(frame), "\(day.number)")
+                        #expect(frame.height == 68, "\(day.number)")
+                        #expect(frame.width > 60, "\(day.number)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theRightColumnStandsBesideTheCalendarWhereThereIsRoom() async throws {
+        try await EditorFixture.with { f in
+            try await withAppWindow(of: f.app, size: AppWindowSize.minimum) { window in
+                _ = try await showHours(of: f.app, in: window)
+                try await withAccessibilityElements {
+                    @MainActor func frames() -> (calendar: CGRect, list: CGRect)? {
+                        guard let calendar = frameOfCard(labelled: "Kalendář měsíce", in: window),
+                            let list = frameOfCard(labelled: "Zapsané odchylky", in: window)
+                        else {
+                            return nil
+                        }
+                        return (calendar, list)
+                    }
+                    try await waitUntil { frames().map { $0.list.minX > $0.calendar.maxX } == true }
+                    #expect(frames()?.list.width == 340)
+
+                    widenSidebar(of: window)
+
+                    // The origin of the screen is at its bottom left.
+                    try await waitUntil { frames().map { $0.list.maxY < $0.calendar.minY } == true }
+                    #expect(frames().map { $0.list.minX == $0.calendar.minX } == true)
+                }
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    private static let workingDayField = "Přesčas (+) nebo neodpracováno (\u{2212})"
+    private static let weekendField = "Přesčas o víkendu"
 
     /// Shows Hodiny in `window`, which is made the key window as a person's click makes it, once its model has loaded,
     /// and gives the model.
@@ -844,6 +1133,12 @@ struct HoursWindowTests {
     private func storedExtraHours(_ fixture: EditorFixture, month: String) async throws -> Int64 {
         try await fixture.database.integer(
             "SELECT coalesce(max(hours), 0) FROM work_extra WHERE month = ?", [.text(month)])
+    }
+
+    /// The stored deviation of the day `date`, such as "2026-10-07", or 0 without a row.
+    private func storedDay(_ fixture: EditorFixture, _ date: String) async throws -> Int64 {
+        try await fixture.database.integer(
+            "SELECT coalesce(max(hours), 0) FROM work_day WHERE date = ?", [.text(date)])
     }
 
     /// The stored rate of the row of `month`, such as "2026-10", or 0 without a row.
