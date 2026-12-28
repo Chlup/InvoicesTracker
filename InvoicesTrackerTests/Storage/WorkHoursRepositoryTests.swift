@@ -131,6 +131,22 @@ struct WorkHoursRepositoryTests {
         #expect(try await database.integer("SELECT count(*) FROM work_extra") == 0)
     }
 
+    @Test func aFailureInsideTheWriteStoresNothingOfTheDaysAndTheFurtherHours() async throws {
+        let (database, directory) = try makeDatabase()
+        defer { removeTemporaryDirectory(directory) }
+        // No client has this id, so the pay is refused by the database after the day and the further hours are in.
+        let orphan = Self.pay("2026-10", clientID: 999)
+
+        await #expect {
+            try await database.saveWork(
+                pay: [], days: [Self.change("2026-10-07", 1)], months: [Self.extra("2026-10", 3, fixing: orphan)])
+        } throws: { isConstraintViolation($0) }
+
+        #expect(try await database.integer("SELECT count(*) FROM work_day") == 0)
+        #expect(try await database.integer("SELECT count(*) FROM work_extra") == 0)
+        #expect(try await database.integer("SELECT count(*) FROM work_pay") == 0)
+    }
+
     @Test func theFirstFurtherHoursFixThePayOnlyWhereNoRowHolds() async throws {
         let (database, directory) = try makeDatabase()
         defer { removeTemporaryDirectory(directory) }
