@@ -329,6 +329,29 @@ final class AppModel {
     /// The model of Rozpočet once it has been made (`budgetModel`), and nil before.
     @ObservationIgnored private var madeBudgetModel: BudgetModel?
 
+    /// The model of Hodiny, made when it is first asked for. The app holds it, not the screen, so that the month chosen
+    /// there stays while other screens are shown, the toolbar can offer its year, and there is only ever one model of
+    /// the hours while a change of them waits to be saved. Other data gets a new one (`adopt(_:)`), and so does a lock
+    /// of the data (`lockAfterFailedChange(_:)`): the model before is retired first (`retireHoursModel()`), so that a
+    /// change that waited in it is never written into the data opened since. The setter is for tests only, which put a
+    /// model of their own in place: it replaces the model without retiring the one before.
+    var hoursModel: HoursModel {
+        get {
+            if let madeHoursModel {
+                return madeHoursModel
+            }
+            let model = HoursModel(app: self)
+            madeHoursModel = model
+            return model
+        }
+        set {
+            madeHoursModel = newValue
+        }
+    }
+
+    /// The model of Hodiny once it has been made (`hoursModel`), and nil before.
+    @ObservationIgnored private var madeHoursModel: HoursModel?
+
     /// The model of Zůstatek v USD. The app holds it, not the screen, so that the year chosen there stays while other
     /// screens are shown and the toolbar can offer it. Other data gets a new one (`adopt(_:)`), and so does a lock of
     /// the data (`lockAfterFailedChange(_:)`).
@@ -703,7 +726,8 @@ final class AppModel {
     /// cannot read themselves. What waited for the local backup of other data is forgotten, and so are what Nastavení
     /// said of a change of the keys of the data before, a failed backup outside the Mac of that data and how its year
     /// shown converted its income. What waited for the unlock after inactivity is of the data before, and goes too. The
-    /// model of Rozpočet is retired, and a change of the data before that waited in it to be saved is dropped.
+    /// models of Rozpočet and Hodiny are retired, and a change of the data before that waited in one of them to be
+    /// saved is dropped.
     private func adopt(_ database: Database) async {
         self.database = database
         importModel = ImportModel(app: self)
@@ -711,6 +735,7 @@ final class AppModel {
         usdBalanceModel = UsdBalanceModel(app: self)
         usdConversionRemoval = nil
         retireBudgetModel()
+        retireHoursModel()
         uniformRateOffer = nil
         uniformRateOfferAfterUnlock = nil
         heldAnnouncements = []
@@ -752,10 +777,10 @@ final class AppModel {
 
     /// Shows the locked screen after the vault locked the data in the middle of `change`, which failed (a restore whose
     /// database could not be put in place or opened, a new recovery code whose rekey failed): the refresh stops and the
-    /// data is let go, with what was entered in the Simulátor and a change of Rozpočet that was not saved yet, whose
-    /// model is retired so that it never writes the change, and unlocking opens what is on disk, as after a launch, and
-    /// says what `change` left in force. The locked screen takes the place of a lock after inactivity, and asks for
-    /// Touch ID or the password itself.
+    /// data is let go, with what was entered in the Simulátor and a change of Rozpočet or Hodiny that was not saved
+    /// yet, whose model is retired so that it never writes the change, and unlocking opens what is on disk, as after a
+    /// launch, and says what `change` left in force. The locked screen takes the place of a lock after inactivity, and
+    /// asks for Touch ID or the password itself.
     func lockAfterFailedChange(_ change: InterruptedChange) {
         interruptedChange = change
         refresh?.stop()
@@ -767,11 +792,12 @@ final class AppModel {
         completion = nil
         database = nil
         // The inputs of a simulation, its children's names and days of birth among them, go with the data, and so does
-        // a change of the budget that waited to be saved.
+        // a change of the budget or of the hours that waited to be saved.
         simulatorModel = SimulatorModel(app: self)
         usdBalanceModel = UsdBalanceModel(app: self)
         usdConversionRemoval = nil
         retireBudgetModel()
+        retireHoursModel()
         phase = .locked
     }
 
@@ -781,6 +807,13 @@ final class AppModel {
     private func retireBudgetModel() {
         madeBudgetModel?.retire()
         madeBudgetModel = nil
+    }
+
+    /// Retires the model of Hodiny, when one was made, as `retireBudgetModel()` does that of Rozpočet
+    /// (`HoursModel.retire()`). The screen gets a new model when it next asks for one (`hoursModel`).
+    private func retireHoursModel() {
+        madeHoursModel?.retire()
+        madeHoursModel = nil
     }
 
     /// What to show when the data did not open with `error`, after what there is on disk: the welcome when the files
