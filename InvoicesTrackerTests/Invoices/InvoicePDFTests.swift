@@ -149,10 +149,10 @@ struct InvoicePDFTests {
         #expect(try Probe.text(of: pdf).contains("QR payment"))
     }
 
-    /// The rate fixed on the invoice is for the app alone: neither the amounts in crowns nor the rate are printed,
-    /// whatever the language, the status and the VAT.
-    @Test(arguments: [InvoiceStatus.draft, .issued], [VatMode.outsideCountry, .domestic21])
-    func anInvoiceInDollarsPrintsNothingInCrowns(status: InvoiceStatus, vatMode: VatMode) throws {
+    /// Without Czech VAT the rate fixed on the invoice is for the app alone: neither an amount in crowns nor the rate
+    /// is printed, whatever the language and the status.
+    @Test(arguments: [InvoiceStatus.draft, .issued], [VatMode.outsideCountry, .euReverseCharge, .none])
+    func anInvoiceInDollarsWithoutCzechVATPrintsNothingInCrowns(status: InvoiceStatus, vatMode: VatMode) throws {
         for language in [InvoiceLanguage.en, .cs] {
             var invoice = Fixtures.dollarInvoice(status: status)
             invoice.vatMode = vatMode
@@ -167,6 +167,24 @@ struct InvoicePDFTests {
                 #expect(!text.contains(unwanted), "\(unwanted) is printed on the page")
             }
         }
+    }
+
+    /// A tax document has to state Czech VAT in crowns. It is the only amount in crowns on the page.
+    @Test(arguments: [InvoiceStatus.draft, .issued], [InvoiceLanguage.en, .cs])
+    func anInvoiceInDollarsWithCzechVATPrintsTheVATAloneInCrowns(
+        status: InvoiceStatus, language: InvoiceLanguage
+    ) throws {
+        var invoice = Fixtures.dollarInvoice(status: status)
+        invoice.vatMode = .domestic21
+        invoice.language = language
+
+        let (_, pdf) = try Probe.render(invoice)
+
+        let text = try Probe.text(of: pdf)
+        // The VAT of 3 013,50 USD at 21,359.
+        #expect(text.contains(language == .en ? "64,365.35 CZK" : "64 365,35 Kč"))
+        #expect(text.ranges(of: language == .en ? "CZK" : "Kč").count == 1)
+        #expect(text.contains("≈") == (status == .draft))
     }
 
     // MARK: The fonts in the file

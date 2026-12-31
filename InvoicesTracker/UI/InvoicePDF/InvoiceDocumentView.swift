@@ -350,7 +350,8 @@ private struct InvoicePage: View {
         }
     }
 
-    /// The rate, the base and the VAT over a thick rule, and the total under it.
+    /// The rate, the base and the VAT over a thick rule, and the total under it. Czech VAT charged in a foreign
+    /// currency has its amount in crowns under it.
     private var summary: some View {
         let summary = text.summary
         return VStack(alignment: .leading, spacing: 0) {
@@ -363,7 +364,12 @@ private struct InvoicePage: View {
             summaryColumns(
                 Text(summary.vatRate).printed(.body, metrics),
                 Text(summary.base).printed(.body, metrics),
-                Text(summary.vat).printed(.body, metrics)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(summary.vat).printed(.body, metrics)
+                    if let vatInCrowns = summary.vatInCrowns {
+                        Text(vatInCrowns).printed(.small, metrics)
+                    }
+                }
             )
             .padding(.bottom, metrics.px(8))
             Rectangle()
@@ -379,11 +385,12 @@ private struct InvoicePage: View {
         }
     }
 
-    /// Three columns: the rate takes what the other two leave, the base is 150 pixels wide and the VAT 130.
+    /// Three columns: the rate takes what the other two leave, the base is 150 pixels wide and the VAT 130. They start
+    /// at the same height, also where the VAT has a second line.
     private func summaryColumns<First: View, Second: View, Third: View>(
         _ first: First, _ second: Second, _ third: Third
     ) -> some View {
-        HStack(alignment: .center, spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             first
                 .frame(maxWidth: .infinity, alignment: .leading)
             second

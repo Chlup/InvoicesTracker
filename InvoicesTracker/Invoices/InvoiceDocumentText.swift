@@ -23,13 +23,18 @@ nonisolated struct InvoiceDocumentText: Sendable, Hashable {
         var amount: String
     }
 
-    /// The VAT summary under the items: the rate, the base, the VAT and the total with VAT, all in the currency of the
-    /// invoice. An invoice in a foreign currency prints no equivalents in crowns.
+    /// The VAT summary under the items: the rate, the base, the VAT and the total with VAT, in the currency of the
+    /// invoice.
     nonisolated struct Summary: Sendable, Hashable {
         var vatRate: String
         var base: String
         var vat: String
         var total: String
+
+        /// The VAT in crowns, which a tax document has to state when Czech VAT is charged in a foreign currency (§ 29
+        /// odst. 1 písm. l) zákona o DPH). Nil for an invoice in crowns, for one without Czech VAT and for one without
+        /// a rate. Nothing else on an invoice in a foreign currency is printed in crowns.
+        var vatInCrowns: String?
     }
 
     /// The text of the QR code and the label printed under it.
@@ -152,13 +157,23 @@ nonisolated struct InvoiceDocumentText: Sendable, Hashable {
                 currency: currency, language: language))
     }
 
+    /// The summary of the invoice. The VAT in crowns is worked out from the rate fixed on the invoice, and is marked
+    /// with "≈" while the invoice is a draft, whose rate can still change.
     private static func summary(of invoice: Invoice) -> Summary {
-        func amount(_ minor: Int64) -> String {
-            InvoiceTextFormat.amount(minor, currency: invoice.currency, language: invoice.language)
+        func amount(_ minor: Int64, in currency: CurrencyCode) -> String {
+            InvoiceTextFormat.amount(minor, currency: currency, language: invoice.language)
+        }
+        var vatInCrowns: String?
+        if invoice.vatMode.ratePercent > 0, invoice.isForeignCurrency, let stored = invoice.invoiceRate,
+            stored.rate.currency == invoice.currency, stored.rate.amount > 0
+        {
+            let approximately = invoice.status == .draft ? "≈\u{00A0}" : ""
+            vatInCrowns = approximately + amount(stored.rate.czkHalere(fromMinor: invoice.vatMinor), in: .czk)
         }
         return Summary(
-            vatRate: InvoiceTextFormat.vatRate(invoice.vatMode.ratePercent), base: amount(invoice.netMinor),
-            vat: amount(invoice.vatMinor), total: amount(invoice.totalMinor))
+            vatRate: InvoiceTextFormat.vatRate(invoice.vatMode.ratePercent),
+            base: amount(invoice.netMinor, in: invoice.currency), vat: amount(invoice.vatMinor, in: invoice.currency),
+            total: amount(invoice.totalMinor, in: invoice.currency), vatInCrowns: vatInCrowns)
     }
 
     // MARK: Helpers

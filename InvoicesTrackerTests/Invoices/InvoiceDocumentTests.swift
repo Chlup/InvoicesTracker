@@ -239,7 +239,7 @@ struct InvoiceDocumentTests {
         #expect(text.items.map(\.vatRate) == [rate])
     }
 
-    @Test func twelvePercentVATOnAnInvoiceInDollarsIsPrintedInDollars() {
+    @Test func twelvePercentVATOnAnInvoiceInDollarsIsPrintedInCrownsToo() {
         var invoice = Fixtures.dollarInvoice()
         invoice.vatMode = .domestic12
 
@@ -249,6 +249,56 @@ struct InvoiceDocumentTests {
         #expect(summary.base == "$\u{00A0}14,350.00")
         #expect(summary.vat == "$\u{00A0}1,722.00")
         #expect(summary.total == "$\u{00A0}16,072.00")
+        // 1 722,00 USD at 21,359 is 36 780,198 Kč.
+        #expect(summary.vatInCrowns == "36,780.20\u{00A0}CZK")
+    }
+
+    @Test func czechVATInAForeignCurrencyIsPrintedInCrownsAtTheRateOfTheInvoiceRoundedHalfUp() {
+        var invoice = Fixtures.dollarInvoice()
+        invoice.vatMode = .domestic21
+        invoice.items = [InvoiceItem(description: "Práce", quantity: decimal("1"), unit: "ks", unitPriceMinor: 12_345)]
+
+        // The VAT of 123,45 USD is 25,92 USD, which at 21,359 is 553,62528 Kč.
+        #expect(Fixtures.document(invoice).text.summary.vatInCrowns == "553.63\u{00A0}CZK")
+        invoice.language = .cs
+        #expect(Fixtures.document(invoice).text.summary.vatInCrowns == "553,63\u{00A0}Kč")
+
+        invoice.currency = .eur
+        invoice.invoiceRate = storedRate("EUR", "24.50", declaredOn: "2026-09-30")
+        // 25,92 EUR at 24,50 is 635,04 Kč.
+        #expect(Fixtures.document(invoice).text.summary.vatInCrowns == "635,04\u{00A0}Kč")
+    }
+
+    @Test func theVATInCrownsOfADraftIsMarkedWithAnApproximatelySign() {
+        var draft = Fixtures.dollarInvoice(status: .draft)
+        draft.vatMode = .domestic21
+
+        // 3 013,50 USD at 21,359 is 64 365,3465 Kč.
+        #expect(Fixtures.document(draft).text.summary.vatInCrowns == "≈\u{00A0}64,365.35\u{00A0}CZK")
+    }
+
+    @Test(arguments: [VatMode.outsideCountry, .euReverseCharge, .none])
+    func anInvoiceInDollarsWithoutCzechVATHasNoVATInCrowns(vatMode: VatMode) {
+        var invoice = Fixtures.dollarInvoice()
+        invoice.vatMode = vatMode
+
+        #expect(Fixtures.document(invoice).text.summary.vatInCrowns == nil)
+    }
+
+    @Test func thereIsNoVATInCrownsWithoutTheRateOfTheInvoiceOrForAnInvoiceInCrowns() {
+        var withoutRate = Fixtures.dollarInvoice()
+        withoutRate.vatMode = .domestic21
+        withoutRate.invoiceRate = nil
+        #expect(Fixtures.document(withoutRate).text.summary.vatInCrowns == nil)
+
+        var wrongCurrency = withoutRate
+        wrongCurrency.invoiceRate = storedRate("EUR", "24.50", declaredOn: "2026-09-30")
+        #expect(Fixtures.document(wrongCurrency).text.summary.vatInCrowns == nil)
+
+        var crowns = Fixtures.crownInvoice()
+        crowns.invoiceRate = storedRate("USD", "21.359", declaredOn: "2026-09-30")
+        #expect(crowns.vatMode == .domestic21)
+        #expect(Fixtures.document(crowns).text.summary.vatInCrowns == nil)
     }
 
     // MARK: The bank account
