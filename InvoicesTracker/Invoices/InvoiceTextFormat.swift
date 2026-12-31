@@ -90,12 +90,6 @@ nonisolated enum InvoiceTextFormat {
         }
     }
 
-    /// An amount in haléře as crowns, such as the equivalent of an amount in a foreign currency: `306 501,65 Kč` in
-    /// Czech and `306,501.65 CZK` in English.
-    static func czkAmount(_ halere: Int64, language: InvoiceLanguage) -> String {
-        amount(halere, currency: .czk, language: language)
-    }
-
     /// A quantity as it is, without grouping and without trailing zeros: `6,5` in Czech and `6.5` in English, `218` in
     /// both.
     static func quantity(_ q: Decimal, language: InvoiceLanguage) -> String {

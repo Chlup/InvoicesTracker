@@ -21,10 +21,6 @@ nonisolated struct InvoiceDocument: Sendable, Hashable {
     /// The payment code to print, or why there is none. It is never a code for an invoice that wants none.
     var qr: QRPayloadResult
 
-    /// Whether the page is the preview of a draft: its number and the rate behind its crown equivalents can still
-    /// change, so the equivalents are marked as approximate.
-    var isProvisional: Bool
-
     private static let withoutQR = "Faktura je bez QR kódu."
 
     /// The document of `invoice` for `supplier`, with the account of the invoice's currency from `accounts`
@@ -35,8 +31,7 @@ nonisolated struct InvoiceDocument: Sendable, Hashable {
             invoice: invoice, supplier: supplier,
             account: InvoiceBankDetails.account(for: invoice.currency, in: accounts),
             qr: invoice.qrEnabled
-                ? QRPayload.payload(for: invoice, supplier: supplier, accounts: accounts) : .unavailable(withoutQR),
-            isProvisional: invoice.status == .draft)
+                ? QRPayload.payload(for: invoice, supplier: supplier, accounts: accounts) : .unavailable(withoutQR))
     }
 
     /// The name to save the PDF under: the number and `.pdf`. A slash or a colon, which a file name cannot have,

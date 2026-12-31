@@ -23,14 +23,17 @@ nonisolated struct InvoiceDocumentText: Sendable, Hashable {
         var amount: String
     }
 
-    /// The VAT summary under the items: the rate, the base, the VAT and the total with VAT. For an invoice in a foreign
-    /// currency whose rate is fixed, the base and the VAT also have their equivalents in crowns.
+    /// The VAT summary under the items: the rate, the base, the VAT and the total with VAT, in the currency of the
+    /// invoice.
     nonisolated struct Summary: Sendable, Hashable {
         var vatRate: String
         var base: String
         var vat: String
         var total: String
-        var baseInCrowns: String?
+
+        /// The VAT in crowns, which a tax document has to state when Czech VAT is charged in a foreign currency (§ 29
+        /// odst. 1 písm. l) zákona o DPH). Nil for an invoice in crowns, for one without Czech VAT and for one without
+        /// a rate. Nothing else on an invoice in a foreign currency is printed in crowns.
         var vatInCrowns: String?
     }
 
@@ -92,7 +95,7 @@ nonisolated struct InvoiceDocumentText: Sendable, Hashable {
                 label: labels.taxableSupplyDate, value: InvoiceTextFormat.date(invoice.duzp, language: language)),
         ]
         items = invoice.items.map { Self.item($0, of: invoice) }
-        summary = Self.summary(of: document)
+        summary = Self.summary(of: invoice)
         note = Self.nonBlank(invoice.note)
         legalFooter = language == .cs ? Self.nonBlank(supplier.czechFooter) : nil
         if case .payload(let payload, label: let label) = document.qr {
@@ -154,31 +157,23 @@ nonisolated struct InvoiceDocumentText: Sendable, Hashable {
                 currency: currency, language: language))
     }
 
-    /// The summary of the invoice. The crown equivalents of the base and of the VAT are each worked out from the rate
-    /// fixed on the invoice and rounded on their own, and are marked with "≈" while the document is only a draft.
-    private static func summary(of document: InvoiceDocument) -> Summary {
-        let invoice = document.invoice
-        let language = invoice.language
-        func amount(_ minor: Int64) -> String {
-            InvoiceTextFormat.amount(minor, currency: invoice.currency, language: language)
+    /// The summary of the invoice. The VAT in crowns is worked out from the rate fixed on the invoice, and is marked
+    /// with "≈" while the invoice is a draft, whose rate can still change.
+    private static func summary(of invoice: Invoice) -> Summary {
+        func amount(_ minor: Int64, in currency: CurrencyCode) -> String {
+            InvoiceTextFormat.amount(minor, currency: currency, language: invoice.language)
         }
-        var baseInCrowns: String?
         var vatInCrowns: String?
-        if invoice.isForeignCurrency, let stored = invoice.invoiceRate, stored.rate.currency == invoice.currency,
-            stored.rate.amount > 0
+        if invoice.vatMode.ratePercent > 0, invoice.isForeignCurrency, let stored = invoice.invoiceRate,
+            stored.rate.currency == invoice.currency, stored.rate.amount > 0
         {
-            let approximately = document.isProvisional ? "≈\u{00A0}" : ""
-            func crowns(_ minor: Int64) -> String {
-                approximately
-                    + InvoiceTextFormat.czkAmount(stored.rate.czkHalere(fromMinor: minor), language: language)
-            }
-            baseInCrowns = crowns(invoice.netMinor)
-            vatInCrowns = crowns(invoice.vatMinor)
+            let approximately = invoice.status == .draft ? "≈\u{00A0}" : ""
+            vatInCrowns = approximately + amount(stored.rate.czkHalere(fromMinor: invoice.vatMinor), in: .czk)
         }
         return Summary(
-            vatRate: InvoiceTextFormat.vatRate(invoice.vatMode.ratePercent), base: amount(invoice.netMinor),
-            vat: amount(invoice.vatMinor), total: amount(invoice.totalMinor), baseInCrowns: baseInCrowns,
-            vatInCrowns: vatInCrowns)
+            vatRate: InvoiceTextFormat.vatRate(invoice.vatMode.ratePercent),
+            base: amount(invoice.netMinor, in: invoice.currency), vat: amount(invoice.vatMinor, in: invoice.currency),
+            total: amount(invoice.totalMinor, in: invoice.currency), vatInCrowns: vatInCrowns)
     }
 
     // MARK: Helpers

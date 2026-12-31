@@ -333,7 +333,7 @@ private struct InvoicePage: View {
             }
             Spacer(minLength: 0)
             summary
-                .frame(width: metrics.px(text.summary.baseInCrowns == nil ? 362 : 470))
+                .frame(width: metrics.px(362))
         }
     }
 
@@ -350,8 +350,8 @@ private struct InvoicePage: View {
         }
     }
 
-    /// The rate, the base and the VAT over a thick rule, and the total under it. A foreign currency has its equivalent
-    /// in crowns under the base and under the VAT.
+    /// The rate, the base and the VAT over a thick rule, and the total under it. Czech VAT charged in a foreign
+    /// currency has its amount in crowns under it.
     private var summary: some View {
         let summary = text.summary
         return VStack(alignment: .leading, spacing: 0) {
@@ -363,8 +363,13 @@ private struct InvoicePage: View {
             .padding(.bottom, metrics.px(6))
             summaryColumns(
                 Text(summary.vatRate).printed(.body, metrics),
-                amount(summary.base, inCrowns: summary.baseInCrowns),
-                amount(summary.vat, inCrowns: summary.vatInCrowns)
+                Text(summary.base).printed(.body, metrics),
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(summary.vat).printed(.body, metrics)
+                    if let vatInCrowns = summary.vatInCrowns {
+                        Text(vatInCrowns).printed(.small, metrics)
+                    }
+                }
             )
             .padding(.bottom, metrics.px(8))
             Rectangle()
@@ -380,28 +385,18 @@ private struct InvoicePage: View {
         }
     }
 
-    /// Three columns: the rate takes what the other two leave, the base is 150 pixels wide and the VAT 130.
+    /// Three columns: the rate takes what the other two leave, the base is 150 pixels wide and the VAT 130. They start
+    /// at the same height, also where the VAT has a second line.
     private func summaryColumns<First: View, Second: View, Third: View>(
         _ first: First, _ second: Second, _ third: Third
     ) -> some View {
-        HStack(alignment: .center, spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             first
                 .frame(maxWidth: .infinity, alignment: .leading)
             second
                 .frame(width: metrics.px(150), alignment: .trailing)
             third
                 .frame(width: metrics.px(130), alignment: .trailing)
-        }
-    }
-
-    private func amount(_ value: String, inCrowns crowns: String?) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            Text(value)
-                .printed(.body, metrics)
-            if let crowns {
-                Text(crowns)
-                    .printed(.small, metrics)
-            }
         }
     }
 
