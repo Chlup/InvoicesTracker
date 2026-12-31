@@ -118,19 +118,16 @@ struct InvoiceEditorEditingTests {
             #expect(model.note.isEmpty)
             #expect(model.canIssue)
             #expect(model.validation.isEmpty)
-            // The page of an invoice that is issued is not a draft's.
-            #expect(model.document?.isProvisional == false)
             #expect(model.document?.invoice.status == .issued)
         }
     }
 
-    @Test func aDraftsPreviewIsProvisional() async throws {
+    @Test func aDraftsPreviewIsThatOfADraft() async throws {
         try await EditorFixture.with { f in
             let invoice = try await f.storeIssuedDollarInvoice(number: "20260905", status: .draft)
 
             let model = try await f.editor(editing: invoice.id)
 
-            #expect(model.document?.isProvisional == true)
             #expect(model.document?.invoice.status == .draft)
         }
     }

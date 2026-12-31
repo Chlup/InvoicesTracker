@@ -71,15 +71,7 @@ struct InvoiceTextFormatTests {
 
     @Test func knownAmountsComeOutAsWritten() {
         #expect(InvoiceTextFormat.amount(1435000, currency: .usd, language: .en) == "$\u{00A0}14,350.00")
-        #expect(InvoiceTextFormat.czkAmount(30650165, language: .en) == "306,501.65\u{00A0}CZK")
         #expect(InvoiceTextFormat.amount(450000, currency: .czk, language: .cs) == "4\u{00A0}500,00\u{00A0}Kč")
-    }
-
-    @Test func theCrownEquivalentIsAnAmountInCrownsInTheLanguageOfTheInvoice() {
-        #expect(InvoiceTextFormat.czkAmount(30_650_165, language: .en) == "306,501.65\u{00A0}CZK")
-        #expect(InvoiceTextFormat.czkAmount(30_650_165, language: .cs) == "306\u{00A0}501,65\u{00A0}Kč")
-        #expect(InvoiceTextFormat.czkAmount(0, language: .en) == "0.00\u{00A0}CZK")
-        #expect(InvoiceTextFormat.czkAmount(0, language: .cs) == "0,00\u{00A0}Kč")
     }
 
     @Test func amountsCoverTheWholeInt64Range() {

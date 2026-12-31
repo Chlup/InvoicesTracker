@@ -107,12 +107,12 @@ struct InvoicePDFTests {
 
     // MARK: An English invoice in dollars
 
-    @Test func anEnglishInvoiceInDollarsHasItsTextTheCrownEquivalentsAndTheNoteButNotTheCzechFooter() throws {
+    @Test func anEnglishInvoiceInDollarsHasItsTextAndTheNoteButNotTheCzechFooter() throws {
         let (data, pdf) = try Probe.render(Fixtures.dollarInvoice())
 
         let text = try Probe.text(of: pdf)
 
-        for expected in ["Invoice 20260901", "TAX DOCUMENT", "$ 14,350.00", "306,501.65 CZK"] {
+        for expected in ["Invoice 20260901", "TAX DOCUMENT", "$ 14,350.00"] {
             #expect(text.contains(expected), "\(expected) is missing from the page")
         }
         for line in Fixtures.achNote.split(separator: "\n") {
@@ -132,7 +132,7 @@ struct InvoicePDFTests {
             "United States of America", "Bank account", "000123456789", "Routing number", "123456789", "Reference",
             "20260901", "Payment method", "ACH (USD)", "Issued on", "Sep 30, 2026", "Due on", "Oct 30, 2026",
             "Date of taxable supply", "VAT", "UNIT PRICE", "TOTAL W/O VAT", "205", "Software development", "0 %",
-            "$ 70.00", "VAT RATE", "VAT BASE", "$ 0.00", "0.00 CZK",
+            "$ 70.00", "VAT RATE", "VAT BASE", "$ 0.00",
         ] {
             #expect(text.contains(expected), "\(expected) is missing from the page")
         }
@@ -149,10 +149,24 @@ struct InvoicePDFTests {
         #expect(try Probe.text(of: pdf).contains("QR payment"))
     }
 
-    @Test func theCrownEquivalentsOfADraftAreMarkedWithAnApproximatelySign() throws {
-        let (_, pdf) = try Probe.render(Fixtures.dollarInvoice(status: .draft))
+    /// The rate fixed on the invoice is for the app alone: neither the amounts in crowns nor the rate are printed,
+    /// whatever the language, the status and the VAT.
+    @Test(arguments: [InvoiceStatus.draft, .issued], [VatMode.outsideCountry, .domestic21])
+    func anInvoiceInDollarsPrintsNothingInCrowns(status: InvoiceStatus, vatMode: VatMode) throws {
+        for language in [InvoiceLanguage.en, .cs] {
+            var invoice = Fixtures.dollarInvoice(status: status)
+            invoice.vatMode = vatMode
+            invoice.language = language
+            #expect(invoice.invoiceRate != nil)
 
-        #expect(try Probe.text(of: pdf).contains("≈ 306,501.65 CZK"))
+            let (_, pdf) = try Probe.render(invoice)
+
+            let text = try Probe.text(of: pdf)
+            #expect(text.contains(language == .en ? "$ 14,350.00" : "14 350,00 USD"))
+            for unwanted in ["CZK", "Kč", "≈", "21.359", "21,359"] {
+                #expect(!text.contains(unwanted), "\(unwanted) is printed on the page")
+            }
+        }
     }
 
     // MARK: The fonts in the file

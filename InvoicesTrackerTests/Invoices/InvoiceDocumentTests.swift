@@ -28,11 +28,6 @@ struct InvoiceDocumentTests {
         #expect(Fixtures.document(Fixtures.crownInvoice(), accounts: []).account == nil)
     }
 
-    @Test func aDocumentIsProvisionalOnlyWhileTheInvoiceIsADraft() {
-        #expect(Fixtures.document(Fixtures.dollarInvoice(status: .draft)).isProvisional)
-        #expect(!Fixtures.document(Fixtures.dollarInvoice(status: .issued)).isProvisional)
-    }
-
     @Test func theQRCodeIsThePaymentCodeOfTheInvoiceWhenTheInvoiceWantsOne() throws {
         let invoice = Fixtures.crownInvoice()
         let made = Fixtures.document(invoice)
@@ -125,7 +120,7 @@ struct InvoiceDocumentTests {
             text.summary
                 == InvoiceDocumentText.Summary(
                     vatRate: "21\u{00A0}%", base: "4\u{00A0}500,00\u{00A0}Kč", vat: "945,00\u{00A0}Kč",
-                    total: "5\u{00A0}445,00\u{00A0}Kč", baseInCrowns: nil, vatInCrowns: nil))
+                    total: "5\u{00A0}445,00\u{00A0}Kč"))
         #expect(text.note == nil)
         #expect(text.legalFooter == "Fyzická osoba zapsaná v živnostenském rejstříku.")
     }
@@ -244,19 +239,16 @@ struct InvoiceDocumentTests {
         #expect(text.items.map(\.vatRate) == [rate])
     }
 
-    @Test func twelvePercentVATOnAnInvoiceInDollarsHasItsCrownEquivalentsToo() {
+    @Test func twelvePercentVATOnAnInvoiceInDollarsIsPrintedInDollars() {
         var invoice = Fixtures.dollarInvoice()
         invoice.vatMode = .domestic12
 
         let summary = Fixtures.document(invoice).text.summary
 
-        // 14 350,00 USD and 1 722,00 USD VAT at 21,359: 306 501,65 Kč and 36 780,20 Kč.
         #expect(summary.vatRate == "12\u{00A0}%")
         #expect(summary.base == "$\u{00A0}14,350.00")
         #expect(summary.vat == "$\u{00A0}1,722.00")
         #expect(summary.total == "$\u{00A0}16,072.00")
-        #expect(summary.baseInCrowns == "306,501.65\u{00A0}CZK")
-        #expect(summary.vatInCrowns == "36,780.20\u{00A0}CZK")
     }
 
     // MARK: The bank account
@@ -369,7 +361,7 @@ struct InvoiceDocumentTests {
 
     // MARK: An English invoice in dollars
 
-    @Test func anEnglishInvoiceInDollarsPrintsEveryLineInEnglishWithTheCrownEquivalents() {
+    @Test func anEnglishInvoiceInDollarsPrintsEveryLineInEnglish() {
         let text = Fixtures.document(Fixtures.dollarInvoice()).text
 
         #expect(text.labels == InvoiceTextFormat.labels(.en))
@@ -398,43 +390,8 @@ struct InvoiceDocumentTests {
             text.summary
                 == InvoiceDocumentText.Summary(
                     vatRate: "0\u{00A0}%", base: "$\u{00A0}14,350.00", vat: "$\u{00A0}0.00",
-                    total: "$\u{00A0}14,350.00", baseInCrowns: "306,501.65\u{00A0}CZK",
-                    vatInCrowns: "0.00\u{00A0}CZK"))
+                    total: "$\u{00A0}14,350.00"))
         #expect(text.legalFooter == nil)
         #expect(text.qr == nil)
-    }
-
-    @Test func theCrownEquivalentsAreWorkedOutFromTheRateOfTheInvoiceAndRoundedOnTheirOwn() {
-        var invoice = Fixtures.dollarInvoice()
-        invoice.vatMode = .domestic21
-        invoice.items = [InvoiceItem(description: "Práce", quantity: decimal("1"), unit: "ks", unitPriceMinor: 12_345)]
-
-        let summary = Fixtures.document(invoice).text.summary
-
-        // 123,45 USD at 21,359 is 2 636,76855 Kč and the VAT of 25,92 USD is 553,62528 Kč, each rounded half up.
-        #expect(summary.baseInCrowns == "2,636.77\u{00A0}CZK")
-        #expect(summary.vatInCrowns == "553.63\u{00A0}CZK")
-    }
-
-    @Test func theCrownEquivalentsOfADraftAreMarkedWithAnApproximatelySign() {
-        let summary = Fixtures.document(Fixtures.dollarInvoice(status: .draft)).text.summary
-
-        #expect(summary.baseInCrowns == "≈\u{00A0}306,501.65\u{00A0}CZK")
-        #expect(summary.vatInCrowns == "≈\u{00A0}0.00\u{00A0}CZK")
-    }
-
-    @Test func thereAreNoCrownEquivalentsWithoutTheRateOfTheInvoiceOrForAnInvoiceInCrowns() {
-        var withoutRate = Fixtures.dollarInvoice()
-        withoutRate.invoiceRate = nil
-        #expect(Fixtures.document(withoutRate).text.summary.baseInCrowns == nil)
-        #expect(Fixtures.document(withoutRate).text.summary.vatInCrowns == nil)
-
-        var wrongCurrency = Fixtures.dollarInvoice()
-        wrongCurrency.invoiceRate = storedRate("EUR", "24.50", declaredOn: "2026-09-30")
-        #expect(Fixtures.document(wrongCurrency).text.summary.baseInCrowns == nil)
-
-        var crowns = Fixtures.crownInvoice()
-        crowns.invoiceRate = storedRate("USD", "21.359", declaredOn: "2026-09-30")
-        #expect(Fixtures.document(crowns).text.summary.baseInCrowns == nil)
     }
 }

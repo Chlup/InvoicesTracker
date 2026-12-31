@@ -78,7 +78,6 @@ struct InvoiceEditorModelTests {
             let model = await f.newEditor(template: f.dollarTemplate)
 
             let document = try #require(model.document)
-            #expect(document.isProvisional)
             #expect(document.invoice.status == .draft)
             #expect(document.invoice.number == "20261001")
             #expect(document.invoice.client.name == "Bravo Labs, Inc.")

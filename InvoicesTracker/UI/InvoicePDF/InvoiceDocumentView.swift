@@ -333,7 +333,7 @@ private struct InvoicePage: View {
             }
             Spacer(minLength: 0)
             summary
-                .frame(width: metrics.px(text.summary.baseInCrowns == nil ? 362 : 470))
+                .frame(width: metrics.px(362))
         }
     }
 
@@ -350,8 +350,7 @@ private struct InvoicePage: View {
         }
     }
 
-    /// The rate, the base and the VAT over a thick rule, and the total under it. A foreign currency has its equivalent
-    /// in crowns under the base and under the VAT.
+    /// The rate, the base and the VAT over a thick rule, and the total under it.
     private var summary: some View {
         let summary = text.summary
         return VStack(alignment: .leading, spacing: 0) {
@@ -363,8 +362,8 @@ private struct InvoicePage: View {
             .padding(.bottom, metrics.px(6))
             summaryColumns(
                 Text(summary.vatRate).printed(.body, metrics),
-                amount(summary.base, inCrowns: summary.baseInCrowns),
-                amount(summary.vat, inCrowns: summary.vatInCrowns)
+                Text(summary.base).printed(.body, metrics),
+                Text(summary.vat).printed(.body, metrics)
             )
             .padding(.bottom, metrics.px(8))
             Rectangle()
@@ -391,17 +390,6 @@ private struct InvoicePage: View {
                 .frame(width: metrics.px(150), alignment: .trailing)
             third
                 .frame(width: metrics.px(130), alignment: .trailing)
-        }
-    }
-
-    private func amount(_ value: String, inCrowns crowns: String?) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            Text(value)
-                .printed(.body, metrics)
-            if let crowns {
-                Text(crowns)
-                    .printed(.small, metrics)
-            }
         }
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 
-/// The ČNB rate that is fixed on an invoice in a foreign currency when it is issued, for the CZK equivalent the
-/// invoice prints. It is never changed afterwards, because the printed invoice is a tax document.
+/// The ČNB rate that is fixed on an invoice in a foreign currency when it is issued, for its value in crowns in the
+/// app: the invoice does not print it. It is never changed afterwards, because the issued invoice is a tax document.
 nonisolated enum InvoiceRateFixing {
     /// The rate to fix on an invoice issued with the taxable supply on `duzp`:
     /// - none for an invoice in crowns;
