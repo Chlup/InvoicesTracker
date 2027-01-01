@@ -27,8 +27,8 @@ module InvoicesTracker
 
     # The same, after the test process ended: which tests did not finish cannot
     # be told from those that failed.
-    ENDED = "the test process crashed, was killed or quit, so the summary may name tests that never finished, " \
-            "and a second run of the named tests cannot settle it"
+    ENDED = "the test process crashed, was killed or quit, so not every test may have finished, and a second run " \
+            "of the named tests cannot settle it"
 
     module_function
 
