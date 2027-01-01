@@ -3,8 +3,8 @@ import Foundation
 // The rules of the supported years, checked against the primary sources on 17 October 2026, and checked last on
 // 20 October 2026, when the spouse credit, the child tax benefit and the minimum wage were added: the consolidated
 // texts of the acts, the government decrees on the average wage and the minimum wage, the amending acts, the Finanční
-// správa form instructions and the ČSSZ and VZP publications. The rules of 2027 were checked on 6 November 2026
-// against the same kinds of sources.
+// správa form instructions and the ČSSZ and VZP publications. The rules of 2027 were checked last on 1 January 2027,
+// the day they came into force, against the same kinds of sources.
 //
 // Where the values come from. The provisions below apply in every year; what is specific to one year is noted at that
 // year's rules.
@@ -24,7 +24,9 @@ import Foundation
 //   amount uses the raw product of the decree (in 2027 51 663 Kč and 123 991 Kč).
 // - Health insurance (healthMinimumMonthlyBase, childCareHealthExemption): zákon č. 592/1992 Sb., § 3a. The minimum
 //   base is half of the average wage, and it does not apply to a month in which, for the whole month, the person was
-//   in one of the situations that exempt it (§ 3a odst. 3 and 4).
+//   in one of the situations that exempt it (§ 3a odst. 3 and 4). Caring for a child under 7 is one of them in every
+//   year. From 2026 it is so because the state pays the insurance of the person who cares for the child, also when
+//   self-employed (§ 7 odst. 1 písm. k) and odst. 2 zákona č. 48/1997 Sb., as amended by zákon č. 289/2025 Sb.).
 // - Rates, flat-rate expense caps and the gift minimums are the same in every year, so they are constants of
 //   `TaxRules` with their sources: § 16 odst. 1, § 7 odst. 7 and § 15 odst. 1 zákona č. 586/1992 Sb., § 7 zákona
 //   č. 589/1992 Sb. and § 2 odst. 1 zákona č. 592/1992 Sb. (the health insurance rate).
@@ -209,8 +211,10 @@ nonisolated extension TaxRules {
     /// Average wage: nařízení vlády č. 365/2025 Sb.; minimum wage: nařízení vlády č. 285/2024 Sb., which sets its
     /// coefficient for 2026 too, with sdělení MPSV č. 356/2025 Sb., as for 2025. The main-activity social minimum of
     /// 17 139 Kč a month is the one of zákon č. 90/2026 Sb., Čl. II bod 5, which applies it to the whole 2026 annual
-    /// overview. Caring full-day for a child under 7 is no longer a reason for a month without the health minimum
-    /// (§ 3a odst. 3 and 4 zákona č. 592/1992 Sb.).
+    /// overview. Caring for a child under 7 still makes a month without the health minimum, but under new conditions:
+    /// for one person only, from the day given in the notice to the insurer, and no longer full-day (§ 7 odst. 1
+    /// písm. k) and odst. 2 zákona č. 48/1997 Sb., as amended by zákon č. 289/2025 Sb., with § 3a odst. 3 písm. c)
+    /// zákona č. 592/1992 Sb.).
     private static let rules2026 = TaxRules(
         year: 2026,
         averageWage: 48_967,
@@ -225,7 +229,7 @@ nonisolated extension TaxRules {
         socialDecisiveAmount: 117_521,
         socialMaximumAnnualBase: 2_350_416,
         healthMinimumMonthlyBase: DecimalMath.decimal("24483.50")!,
-        childCareHealthExemption: false,
+        childCareHealthExemption: true,
         spouseCreditMonthly: 2_070,
         childMonthly: [1_267, 1_860, 2_320],
         minimumWage: 22_400,
@@ -266,14 +270,14 @@ nonisolated extension TaxRules {
         socialDecisiveAmount: 123_991,
         socialMaximumAnnualBase: 2_479_824,
         healthMinimumMonthlyBase: DecimalMath.decimal("25831.50")!,
-        childCareHealthExemption: false,
+        childCareHealthExemption: true,
         spouseCreditMonthly: 2_070,
         childMonthly: [1_267, 1_860, 2_320],
         minimumWage: 24_900,
         spouseIncomeLimit: 68_000,
         spouseNeedsYoungChild: true,
         bonusMinimum: 100,
-        verification: "ověřeno 6.\u{00A0}11.\u{00A0}2026",
+        verification: "ověřeno 1.\u{00A0}1.\u{00A0}2027",
         sources: legalSources(
             averageWageDecree: "177/2026",
             minimumWage: "nařízení vlády č. 164/2026 Sb. a sdělení MPSV č. 171/2026 Sb.",

@@ -61,8 +61,10 @@ nonisolated struct TaxRules: Sendable, Hashable {
     /// The minimum monthly health insurance assessment base, in Kč. It is a `Decimal` because it can be a half crown.
     let healthMinimumMonthlyBase: Decimal
 
-    /// Whether a month in which the person cared full-day for a child under 7 is exempt from the health insurance
-    /// minimum. This exemption exists from 2022 to 2025 only.
+    /// Whether a month in which the person cared for a child under 7 is exempt from the health insurance minimum. It is
+    /// in every supported year: until 2025 for full-day care, and from 2026 for the one person who has notified the
+    /// insurer of the care. No computation reads it: the person marks the exempt months
+    /// (`YearInput.healthExemptMonths`).
     let childCareHealthExemption: Bool
 
     /// The spouse credit (sleva na manžela / manželku) of one month, in Kč: a twelfth of the yearly amount. A month in

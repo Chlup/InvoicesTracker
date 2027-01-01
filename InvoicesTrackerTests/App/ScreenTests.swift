@@ -90,15 +90,15 @@ struct ScreenTests {
         #expect(estimate.title == "Výpočet")
         #expect(
             estimate.subtitle
-                == "Rok 2028 · k 1.\u{00A0}1.\u{00A0}2028 · verze 2027.1 · ověřeno 6.\u{00A0}11.\u{00A0}2026")
+                == "Rok 2028 · k 1.\u{00A0}1.\u{00A0}2028 · verze 2027.1 · ověřeno 1.\u{00A0}1.\u{00A0}2027")
         #expect(
             Screen.overview.header(year: 2025, asOf: civilDate("2025-12-31"), today: today, incomeFX: .cnbDaily)
                 .subtitle == "Rok 2025 · příjmy od 1.\u{00A0}1. do 31.\u{00A0}12.\u{00A0}2025")
     }
 
-    /// 2027 has rules of its own, checked on 6 November 2026, and 2028 borrows them with their version line.
+    /// 2027 has rules of its own, checked on 1 January 2027, and 2028 borrows them with their version line.
     @Test func theVersionLineOf2027IsTheOneOf2028() {
-        let line = "verze 2027.1 · ověřeno 6.\u{00A0}11.\u{00A0}2026"
+        let line = "verze 2027.1 · ověřeno 1.\u{00A0}1.\u{00A0}2027"
         #expect(Screen.rulesText(year: 2027) == line)
         #expect(Screen.rulesText(year: 2028) == line)
     }
