@@ -182,6 +182,15 @@ not be made, the DMG is"\./, report)
     assert_includes report, "Otherwise do not take a DMG there for the new one."
   end
 
+  # A host that stops a background task may kill the script before it has removed the copy.
+  def test_the_report_says_when_the_copy_may_still_be_there
+    report = section("## 5. Report")
+
+    assert_match(/no line `release-local: stopped by`[^.]*may still be in `build\/release-local\/`/, report)
+    assert_match(/until the next release that passes its checks clears it/, report)
+    assert_match(/links to the key files and no key/, report)
+  end
+
   def test_the_report_names_the_tests_of_a_second_run_after_a_failure_too
     report = section("## 5. Report")
 

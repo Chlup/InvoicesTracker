@@ -183,7 +183,11 @@ After a success report:
 After a failure or a stop report which step stopped, why, which tests needed a
 second run, and what is left:
 
-- The temporary copy is removed. The script says so if it could not remove it.
+- The temporary copy is removed, and the script says so if it could not remove
+  it. A host that stops the background task may kill the script before it gets
+  there. Then the output has no line `release-local: stopped by`, and the copy
+  may still be in `build/release-local/` until the next release that passes its
+  checks clears it. It holds links to the key files and no key.
 - A DMG in `build/` is the new one only when the run named it, in its
   `release-local: DMG: ` line or in "the update feed could not be made, the DMG
   is". Otherwise do not take a DMG there for the new one.
