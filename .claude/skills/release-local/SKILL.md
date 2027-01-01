@@ -49,16 +49,18 @@ The questions, in this order:
    Scripts/release-local.sh suggest-branches
    ```
 
-2. **Version and build.** When the request gives both the version and the build,
-   skip this question: `check` compares them with the branch. Otherwise ask one
-   question, because a release takes only the pair that the branch has:
+2. **Version and build.** Always run, also when the request gives the version
+   and the build:
 
    ```bash
    Scripts/release-local.sh suggest-numbers --branch 'main'
    ```
 
-   Offer two choices: the pair it prints, as `<version> (<build>)`, and "Stop, I
-   need other numbers". Other numbers are raised in a pull request first.
+   A release takes only the pair that the branch has. Skip the question only
+   when the request names the pair that it prints. Otherwise ask one question
+   with two choices: that pair, as `<version> (<build>)`, and "Stop, I need
+   other numbers". When the request names another pair, say which pair the
+   branch has before you ask. Other numbers are raised in a pull request first.
 
    When `problems` is not empty, say them at once. The pair can still be built
    without deploy, but a deploy needs them solved: when that release is
@@ -68,9 +70,10 @@ The questions, in this order:
    `fastlane/README.md`, "When it fails", describes the other.
 
    When the request asks for a deploy and `problems` says that the pair cannot
-   be deployed, ask this in place of the version question: "Build the DMG
-   without publishing" or "Stop". The first drops the deploy and the changelog,
-   which the form in step 3 shows.
+   be deployed, ask this instead, also when the question would be skipped, and
+   name `<version> (<build>)` in it: "Build the DMG without publishing" or
+   "Stop". The first drops the deploy and the changelog, which the form in step
+   3 shows.
 
 3. **Tests.** "Run tests (default)" or "Skip tests".
 
@@ -164,7 +167,8 @@ Exit status 0 means done, 1 failed, 2 a command line that cannot be read, and
 128 plus the signal's number a run that was stopped. The script's own lines
 start with `release-local: `. Read the end of the output. Then search all of it
 for `Tests that needed a second run:`, which the build prints long before the
-end, and only when the second run passed.
+end, and only when the second run passed. After a failed one the names are under
+`Running the failed tests once more:`.
 
 After a success report:
 

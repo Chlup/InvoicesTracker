@@ -13,6 +13,9 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
   # The script the skill drives. Its help names every option and subcommand it has.
   SCRIPT = File.join(REPO_ROOT, "Scripts", "release-local.sh")
 
+  # What prints the names of the tests that a second run is given.
+  SECOND_RUN = File.join(REPO_ROOT, "fastlane", "lib", "invoices_tracker", "second_run.rb")
+
   # The headings of the skill, in their order.
   SECTIONS = [
     "## Scope", "## 1. Gather the request", "## 2. Check it", "## 3. Confirm with the user", "## 4. Run it",
@@ -107,9 +110,15 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
     assert_includes section("## 1. Gather the request"), "fill in nothing silently, a default included."
   end
 
-  def test_both_numbers_in_the_request_skip_their_question
-    assert_match(/gives both the version and the build, skip this question: `check` compares them with the branch/,
-                 section("## 1. Gather the request"))
+  # Only the command tells that a branch is missing, that it has other numbers or that they cannot be deployed, so it
+  # runs also for a request that gives the numbers.
+  def test_the_branchs_numbers_are_asked_every_time_and_their_question_skipped_only_for_that_pair
+    gather = section("## 1. Gather the request")
+
+    assert_includes gather, "Always run, also when the request gives the version and the build:"
+    assert_includes gather, "Skip the question only when the request names the pair that it prints."
+    assert_includes gather, "When the request names another pair, say which pair the branch has before you ask."
+    refute_includes gather, "skip this question"
   end
 
   def test_a_deploy_of_numbers_that_cannot_be_deployed_asks_whether_to_build_without_publishing
@@ -118,6 +127,10 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
     assert_match(/asks for a deploy and `problems` says that the pair cannot be deployed/, gather)
     assert_includes gather, '"Build the DMG without publishing" or "Stop".'
     assert_includes gather, "drops the deploy and the changelog"
+
+    question = gather[/When the request asks for a deploy.*?(?=3\. \*\*Tests)/].to_s
+    assert_includes question, "also when the question would be skipped"
+    assert_includes question, "`<version> (<build>)`", "the question does not name its numbers"
   end
 
   # Raising the numbers is not the only way past a tag that only a failed publish left.
@@ -174,6 +187,15 @@ not be made, the DMG is"\./, report)
 
     assert_includes report, "Tests that needed a second run:"
     assert_match(/After a failure or a stop report[^:]*second run/, report)
+  end
+
+  # That line comes only after a second run that passed.
+  def test_the_report_takes_the_names_of_a_failed_second_run_from_the_line_before_it
+    heading = "Running the failed tests once more:"
+
+    assert_includes File.read(SECOND_RUN, encoding: "UTF-8"), heading
+    assert_includes section("## 5. Report"),
+                    "only when the second run passed. After a failed one the names are under `#{heading}`."
   end
 
   def test_the_skill_says_what_it_never_does
