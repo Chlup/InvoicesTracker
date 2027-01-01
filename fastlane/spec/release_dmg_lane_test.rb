@@ -3,8 +3,9 @@
 require "minitest/autorun"
 require "open3"
 
-# The options of the lane release_dmg, checked by running the lane itself, which refuses them before it looks at
-# anything else. Its version and build are not the app's, so the preflight would stop a run that got past the options.
+# The lane release_dmg. Its options are checked by running the lane itself, which refuses them before it looks at
+# anything else; its version and build are not the app's, so the preflight would stop a run that got past them. What
+# it hands SecondRun is read from the Fastfile, which no test can run that far.
 class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
   REPO_ROOT = File.expand_path("../..", __dir__)
 
@@ -32,5 +33,12 @@ class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
     assert_includes output, "skip_tests must be true or false"
     refute_includes output, "Checking the working copy"
     refute_includes output, KEY
+  end
+
+  # A failed build is a sibling of a failed test in fastlane, so a broader class would run a failed build once more.
+  def test_the_lane_runs_tests_again_after_a_failed_test_alone
+    fastfile = File.read(File.join(REPO_ROOT, "fastlane", "Fastfile"), encoding: "UTF-8")
+
+    assert_match(/^\s+test_failure: FastlaneCore::Interface::FastlaneTestFailure,$/, fastfile)
   end
 end

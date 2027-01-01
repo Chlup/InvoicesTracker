@@ -31,6 +31,7 @@ require_relative "lib/invoices_tracker/log_text"
 require_relative "lib/invoices_tracker/release_manifest"
 require_relative "lib/invoices_tracker/release_naming"
 require_relative "lib/invoices_tracker/release_notes"
+require_relative "lib/invoices_tracker/second_run"
 require_relative "lib/invoices_tracker/sparkle"
 
 # fastlane/README.md is written by hand; fastlane must not regenerate it.
@@ -260,38 +261,17 @@ def unit_tests(paths, xcargs:, skip_testing: nil, only_testing: nil, result_bund
   run_tests(**options)
 end
 
-# The tests of release_dmg, without the timing suites, as on CI: they fail by
-# how busy the Mac is. When tests fail, those alone run once more, and the
-# release goes on if all of them pass then; FailedTests says what a second run
-# may settle. Only failed tests are run again, never a build that failed.
+# The tests of release_dmg. SecondRun decides what runs, and how often; this
+# gives it the lane's tools.
 def unit_tests_with_a_second_run(paths)
-  bundle = File.join(paths[:work_dir], "tests.xcresult")
-  UI.message("Leaving out the timing suites: #{InvoicesTracker::CiBuild::SKIPPED_TEST_SUITES.join(', ')}")
-  begin
-    unit_tests(paths, xcargs: "-skipMacroValidation", skip_testing: InvoicesTracker::CiBuild.skip_testing,
-                      result_bundle_path: bundle)
-  rescue FastlaneCore::Interface::FastlaneTestFailure
-    run_failed_tests_again(paths, bundle: bundle)
-  end
-end
-
-# Runs the tests that failed in the run with the result bundle `bundle` once
-# more, and stops the lane unless all of them pass then.
-def run_failed_tests_again(paths, bundle:)
-  begin
-    tests = InvoicesTracker::FailedTests.to_run_again(test_summary(bundle))
-  rescue ArgumentError => e
-    UI.user_error!("The tests failed and are not run again: #{e.message}")
-  end
-
-  second_bundle = File.join(paths[:work_dir], "tests-second-run.xcresult")
-  UI.important("Running the failed tests once more:\n#{bullet_list(tests)}")
-  unit_tests(paths, xcargs: "-skipMacroValidation", only_testing: tests, result_bundle_path: second_bundle)
-  problem = InvoicesTracker::FailedTests.second_run_problem(test_summary(second_bundle), tests)
-  UI.user_error!("The second run does not settle the failed tests: #{problem}") if problem
-
-  names = InvoicesTracker::LogText.line(tests.join(", "))
-  UI.important("Tests that needed a second run: #{names}")
+  InvoicesTracker::SecondRun.run(
+    work_dir: paths[:work_dir],
+    run_tests: ->(**choice) { unit_tests(paths, xcargs: "-skipMacroValidation", **choice) },
+    read_summary: method(:test_summary),
+    test_failure: FastlaneCore::Interface::FastlaneTestFailure,
+    ui: UI,
+    bullet_list: method(:bullet_list)
+  )
 end
 
 # The summary of the test run with the result bundle `bundle`, as JSON.
