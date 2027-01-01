@@ -1030,7 +1030,7 @@ struct SimulatorBuilderTests {
         #expect(
             SimulatorBuilder.rulesLine(year: 2027)
                 == "Pravidla 2027 · 23\u{00A0}% nad 1\u{00A0}859\u{00A0}868\u{00A0}Kč"
-                + " · minimální základ 18\u{00A0}083\u{00A0}Kč měsíčně · ověřeno 6.\u{00A0}11.\u{00A0}2026")
+                + " · minimální základ 18\u{00A0}083\u{00A0}Kč měsíčně · ověřeno 1.\u{00A0}1.\u{00A0}2027")
     }
 
     @Test func theRulesLineOfEachYearHasThatYearsThresholdAndMinimum() {

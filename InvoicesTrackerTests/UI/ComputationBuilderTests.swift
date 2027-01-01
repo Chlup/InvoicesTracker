@@ -1327,7 +1327,7 @@ struct ComputationBuilderTests {
         #expect(
             try row("Sazba 15\u{00A0}%", in: taxCard, of: sections).note
                 == "z 40\u{00A0}000 základu (pásmo do 1\u{00A0}859\u{00A0}868)"
-                + " · pravidla 2027 · ověřeno 6.\u{00A0}11.\u{00A0}2026")
+                + " · pravidla 2027 · ověřeno 1.\u{00A0}1.\u{00A0}2027")
         #expect(
             try Array(labels(taxCard, in: sections).suffix(3)) == ["Daň z dosavadních příjmů", "Zálohy", "Zbývá"])
     }

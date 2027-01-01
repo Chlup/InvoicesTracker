@@ -283,6 +283,42 @@ struct YearTabModelTests {
         #expect(model.settings?.healthExemptMonths == [10])
     }
 
+    /// Until 2025 the care of a child had to be full-day, and two children under 15 were enough as well.
+    @Test(arguments: 2022...2025)
+    func until2025FullDayCareOfAChildUnder7OrOfTwoUnder15IsNamedAsAMonthWithoutTheHealthMinimum(_ year: Int) {
+        #expect(
+            YearTabModel.healthExemptionText(year: year)
+                == "Minimum se nepočítá za měsíc, kdy jste po celý měsíc byli i zaměstnaní s pojistným aspoň z"
+                + " minimální mzdy, studovali, pobírali důchod, byli na rodičovské, celodenně osobně pečovali o dítě"
+                + " do 7 let nebo aspoň o dvě děti do 15 let (uznává se jen jedna osoba), měli průkaz ZTP/P a podobně"
+                + " (§ 3a zákona 592/1992). Vedlejší činnost pro sociální pojištění se nastavuje v Zálohách.")
+    }
+
+    /// From 2026 the care need not be full-day, but only a child under 7 counts, and only after the insurer was told.
+    @Test(arguments: [2026, 2027, 2028])
+    func from2026CareOfAChildUnder7ToldToTheInsurerIsNamedAsAMonthWithoutTheHealthMinimum(_ year: Int) {
+        #expect(
+            YearTabModel.healthExemptionText(year: year)
+                == "Minimum se nepočítá za měsíc, kdy jste po celý měsíc byli i zaměstnaní s pojistným aspoň z"
+                + " minimální mzdy, studovali, pobírali důchod, byli na rodičovské, osobně pečovali o dítě do 7 let"
+                + " (uznává se jen jedna osoba, a to až po oznámení pojišťovně), měli průkaz ZTP/P a podobně"
+                + " (§ 3a zákona 592/1992). Vedlejší činnost pro sociální pojištění se nastavuje v Zálohách.")
+    }
+
+    @Test func theTextOnTheMonthsWithoutTheHealthMinimumIsThatOfTheYearShown() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { removeTemporaryDirectory(directory) }
+        let app = try await makeSettingsApp(in: directory)
+
+        let year2026 = await loadedModel(of: app)
+        app.selectYear(2025)
+        let year2025 = await loadedModel(of: app)
+
+        #expect(year2026.healthExemptionText == YearTabModel.healthExemptionText(year: 2026))
+        #expect(year2025.healthExemptionText == YearTabModel.healthExemptionText(year: 2025))
+        #expect(year2025.healthExemptionText != year2026.healthExemptionText)
+    }
+
     /// The months without the health minimum are chosen like every other choice of the design: the selected month is
     /// the accent with the text on an accent on it, not the dark fill of the prototype. The others are raised, as the
     /// prototype rings both of its tones that are not chosen: a capsule of the colour of a card with the text where the
@@ -1560,7 +1596,7 @@ struct YearTabModelTests {
         let model = await loadedModel(of: app)
 
         #expect(model.year == 2028)
-        #expect(model.rulesVersion == "verze 2027.1 · ověřeno 6.\u{00A0}11.\u{00A0}2026")
+        #expect(model.rulesVersion == "verze 2027.1 · ověřeno 1.\u{00A0}1.\u{00A0}2027")
         #expect(model.rulesWarning == RulesWarning.message(year: 2028, rulesYear: 2027))
     }
 

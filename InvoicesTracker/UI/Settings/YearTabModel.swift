@@ -304,6 +304,25 @@ final class YearTabModel {
         month >= settings.activityFrom && month <= settings.activityTo
     }
 
+    /// When a month of the year shown has no health minimum, under its months.
+    var healthExemptionText: String {
+        Self.healthExemptionText(year: year)
+    }
+
+    /// When a month of `year` has no health insurance minimum: the situations the person must have been in for the
+    /// whole month, and where the secondary activity is set. The care of a child is told by the rule of the year: until
+    /// 2025 it had to be full-day, for a child under 7 or two children under 15, and from 2026 it is for a child under
+    /// 7 alone, full-day or not, once the insurer has been told (`TaxRules.childCareHealthExemption`).
+    nonisolated static func healthExemptionText(year: Int) -> String {
+        let childCare =
+            year < 2026
+            ? "celodenně osobně pečovali o dítě do 7 let nebo aspoň o dvě děti do 15 let (uznává se jen jedna osoba)"
+            : "osobně pečovali o dítě do 7 let (uznává se jen jedna osoba, a to až po oznámení pojišťovně)"
+        return "Minimum se nepočítá za měsíc, kdy jste po celý měsíc byli i zaměstnaní s pojistným aspoň z minimální"
+            + " mzdy, studovali, pobírali důchod, byli na rodičovské, " + childCare + ", měli průkaz ZTP/P a podobně"
+            + " (§ 3a zákona 592/1992). Vedlejší činnost pro sociální pojištění se nastavuje v Zálohách."
+    }
+
     /// The hint about the months of secondary activity that are not marked as months without the health minimum, or
     /// nil when there are none.
     var secondaryHint: String? {

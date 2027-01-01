@@ -69,7 +69,7 @@ struct TaxRulesTests {
             hasDIPAndLongTermCare: true, socialAssessmentPercent: decimal("0.55"),
             socialMinimumMonthlyMain: 17_139, socialMinimumMonthlySecondary: 5_387,
             socialDecisiveAmount: 117_521, socialMaximumAnnualBase: 2_350_416,
-            healthMinimumMonthlyBase: decimal("24483.50"), childCareHealthExemption: false,
+            healthMinimumMonthlyBase: decimal("24483.50"), childCareHealthExemption: true,
             minimumWage: 22_400, spouseNeedsYoungChild: true
         ),
         Row(
@@ -78,7 +78,7 @@ struct TaxRulesTests {
             hasDIPAndLongTermCare: true, socialAssessmentPercent: decimal("0.55"),
             socialMinimumMonthlyMain: 18_083, socialMinimumMonthlySecondary: 5_683,
             socialDecisiveAmount: 123_991, socialMaximumAnnualBase: 2_479_824,
-            healthMinimumMonthlyBase: decimal("25831.50"), childCareHealthExemption: false,
+            healthMinimumMonthlyBase: decimal("25831.50"), childCareHealthExemption: true,
             minimumWage: 24_900, spouseNeedsYoungChild: true
         ),
     ]
@@ -270,9 +270,9 @@ struct TaxRulesTests {
         #expect(TaxRules.forYear(year).rules.verification == "ověřeno 20.\u{00A0}10.\u{00A0}2026")
     }
 
-    /// The 2027 rules were checked on 6 November 2026.
+    /// The 2027 rules were checked on 1 January 2027.
     @Test func the2027RulesCarryTheirOwnVerificationDate() {
-        #expect(TaxRules.forYear(2027).rules.verification == "ověřeno 6.\u{00A0}11.\u{00A0}2026")
+        #expect(TaxRules.forYear(2027).rules.verification == "ověřeno 1.\u{00A0}1.\u{00A0}2027")
     }
 
     @Test(arguments: 2022...2027)

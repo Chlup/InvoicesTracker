@@ -282,7 +282,7 @@ struct ComputationModelTests {
         #expect(model.errorText == nil)
         #expect(model.sections.map(\.title) == titles)
         let bands = try row("Sazba 15\u{00A0}%", in: "Daň z příjmů", of: model)
-        #expect(bands.note?.hasSuffix("pravidla 2027 · ověřeno 6.\u{00A0}11.\u{00A0}2026") == true)
+        #expect(bands.note?.hasSuffix("pravidla 2027 · ověřeno 1.\u{00A0}1.\u{00A0}2027") == true)
         // Nothing is received yet in the new year.
         #expect(try row("Příjmy z podnikání (§ 7)", in: "Příjmy a zisk", of: model).value == "0,00")
     }
