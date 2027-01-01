@@ -3,9 +3,9 @@
 require "minitest/autorun"
 require "open3"
 
-# The lane release_dmg. Its options are checked by running the lane itself, which refuses them before it looks at
-# anything else; its version and build are not the app's, so the preflight would stop a run that got past them. What
-# it hands SecondRun is read from the Fastfile, which no test can run that far.
+# The lane release_dmg, and what other lanes say of it. Its options are checked by running the lane itself, which
+# refuses them before it looks at anything else; its version and build are not the app's, so the preflight would stop a
+# run that got past them. What it hands SecondRun is read from the Fastfile, which no test can run that far.
 class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
   REPO_ROOT = File.expand_path("../..", __dir__)
 
@@ -40,6 +40,16 @@ class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
     fastfile = File.read(File.join(REPO_ROOT, "fastlane", "Fastfile"), encoding: "UTF-8")
 
     assert_match(/^\s+test_failure: FastlaneCore::Interface::FastlaneTestFailure,$/, fastfile)
+  end
+
+  # sparkle_feed takes the DMG of either lane, and on a Mac ci_dmg refuses to run.
+  def test_the_feed_lane_names_both_lanes_that_make_its_dmg
+    fastfile = File.read(File.join(REPO_ROOT, "fastlane", "Fastfile"), encoding: "UTF-8")
+    description = fastfile[/^desc "Writes build\/feed\/.*$/].to_s
+    missing_dmg = fastfile[/^.*There is no DMG at .*$/].to_s
+
+    assert_includes description, "the DMG that ci_dmg or release_dmg made"
+    assert_includes missing_dmg, "the ci_dmg or the release_dmg lane makes it"
   end
 
   # release_dmg asks GitHub on a Mac, where gh signs in otherwise than on the runner.

@@ -131,8 +131,8 @@ lane :ci_dmg do |options|
   end
 end
 
-desc "Writes build/feed/ for publishing the DMG that ci_dmg made: the DMG, its signed Sparkle appcast.xml, " \
-     "release-notes.md and release.json."
+desc "Writes build/feed/ for publishing the DMG that ci_dmg or release_dmg made: the DMG, its signed Sparkle " \
+     "appcast.xml, release-notes.md and release.json."
 desc "version: and build: name the DMG. RELEASE_CHANGELOG holds the notes, SPARKLE_PRIVATE_KEY signs the feed, " \
      "and gh asks GitHub about the tag, the Latest release and the branch's workflow files."
 lane :sparkle_feed do |options|
@@ -149,7 +149,7 @@ lane :sparkle_feed do |options|
 
   paths = InvoicesTracker::Paths.resolve(repo_root: REPO_ROOT, version: version, build: build)
   dmg = paths[:final_dmg]
-  UI.user_error!("There is no DMG at #{dmg} — the ci_dmg lane makes it") unless File.file?(dmg)
+  UI.user_error!("There is no DMG at #{dmg} — the ci_dmg or the release_dmg lane makes it") unless File.file?(dmg)
   tools_dir = InvoicesTracker::Sparkle.tools_dir(derived_data: paths[:derived_data])
   unless File.executable?(File.join(tools_dir, "generate_appcast"))
     UI.user_error!("the branch's app has no Sparkle — no generate_appcast in #{tools_dir}")
