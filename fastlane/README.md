@@ -327,11 +327,15 @@ script once you confirm.
 - All of the [Prerequisites](#prerequisites). `fastlane/.env` is looked for in
   the checkout the script is in and then, for a worktree, in the repository's
   main checkout. The `.env` and the `.p8` files beside it are linked into the
-  copy that is built, and the script never opens them.
+  copy that is built, and the script never opens them. A path in
+  `ASC_KEY_FILEPATH` that starts with `/` or `~` works wherever it leads; any
+  other has to name a `.p8` file that lies directly in that `fastlane/` folder.
 - A branch that has the lane `release_dmg`; to build an older branch, merge
   `main` into it first.
 - The network. A release is built in a fresh copy of the branch, so nothing of
   earlier builds is reused, and dmgbuild is installed from PyPI again each time.
+- With an SSH `origin` whose key has a passphrase, load the key into the agent
+  first (`ssh-add`): the tools of a release have no terminal to ask for it on.
 
 A deploy is checked as one on GitHub is (see [Starting a run](#starting-a-run)),
 and also needs:
@@ -386,15 +390,15 @@ The tests leave out the four timing suites, as on the runner. When tests fail,
 only those run once more, on their own, and the release goes on if all of them
 pass then. It stops if one fails again, if the test process crashed, was killed
 or quit, and if the run failed without naming a failed test, as after a build
-error. The output
-names every test that needed the second run, and when they passed it says so in
-the line `Tests that needed a second run: …`.
+error. The output names every test that needed the second run, and when they
+passed it says so in the line `Tests that needed a second run: …`.
 
 ### What a run leaves
 
 The branch is checked out in a temporary git worktree under `build/`, which is
-removed however the run ends. Your checkout, its branch and what is not
-committed there stay as they are.
+removed however the run ends, unless the script itself is killed (`kill -9`);
+then the next release clears it once its checks have passed. Your checkout, its
+branch and what is not committed there stay as they are.
 
 The DMG is `build/InvoicesTracker-<version>-<build>.dmg` of your checkout.
 Unlike with the `dmg` lane, an earlier DMG of the same name stays there until
@@ -409,7 +413,8 @@ plus the signal's number when it was stopped.
 
 A deploy puts the update feed in `build/feed/` and hands it to
 `Scripts/ci/publish-release.sh`, which publishes it as it does for the workflow
-and prints the address of the release.
+and prints the address of the release. The next deploy deletes an earlier
+`build/feed/` once its checks have passed and it has read the Sparkle key.
 
 ### When it fails
 

@@ -261,6 +261,23 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
                  bullet.scan(/`([^`]+)`/).flatten
   end
 
+  # The release's tools run without a terminal, so ssh cannot ask them for a passphrase.
+  def test_the_local_section_says_to_load_a_passphrase_key_into_the_agent_first
+    assert_match(/SSH `origin`[^.]*passphrase[^.]*into the agent first \(`ssh-add`\)/, local_prose)
+  end
+
+  # Only the key files beside the .env are linked into the copy that the lanes run in.
+  def test_the_local_section_says_which_key_paths_work
+    assert_match(/`ASC_KEY_FILEPATH`[^.]*starts with `\/` or `~`/, local_prose)
+    assert_match(/any other has to name a `\.p8` file[^.]*directly in that `fastlane\/` folder/, local_prose)
+  end
+
+  def test_the_local_section_says_when_the_copy_stays_and_when_an_earlier_feed_goes
+    assert_match(/removed however the run ends, unless the script itself is killed \(`kill -9`\)/, local_prose)
+    assert_match(/then the next release clears it once its checks have passed/, local_prose)
+    assert_match(/next deploy deletes an earlier `build\/feed\/` once its checks have passed/, local_prose)
+  end
+
   # Two keys, two answers: codesign may keep asking nobody, the key of the update feed must ask every time.
   def test_the_local_section_says_which_key_is_allowed_for_good_and_which_never
     assert_match(/Developer ID key[^.]*Always Allow/, local_prose)
