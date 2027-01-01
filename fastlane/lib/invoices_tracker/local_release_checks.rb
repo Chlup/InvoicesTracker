@@ -3,6 +3,7 @@
 require_relative "build_settings"
 require_relative "deploy_preflight"
 require_relative "github_releases"
+require_relative "local_release_repository"
 require_relative "local_release_request"
 require_relative "release"
 require_relative "release_naming"
@@ -72,14 +73,25 @@ module InvoicesTracker
     end
 
     # The answer of a question to GitHub, through git or gh. One that fails adds
-    # a problem to `problems` and gives nil; the message names the call and
-    # quotes nothing of what it printed.
+    # a problem to `problems` and gives nil; the message names the call, quotes
+    # nothing of what it printed, and says what to look at: git may reach origin
+    # over SSH, where signing in with gh changes nothing. git failing in the
+    # checkout itself is no question to GitHub, and is not caught here.
     def asking_github(problems)
       yield
+    rescue LocalReleaseRepository::RemoteError => e
+      not_asked(problems, e, "check the network and git's access to origin")
     rescue RuntimeError, SystemCallError => e
-      problems << "GitHub could not be asked — #{e.message}; sign in with gh auth login"
+      not_asked(problems, e, "sign in with gh auth login")
+    end
+
+    # Adds to `problems` that the question which failed with `error` got no
+    # answer, and what to do about it. Gives nil, the answer there is none of.
+    def not_asked(problems, error, advice)
+      problems << "GitHub could not be asked — #{error.message}; #{advice}"
       nil
     end
+    private_class_method :not_asked
 
     # The BuildSettings::Versions of the app at `commit`, nil when they cannot
     # be read, which adds the problem that says why to `problems`.

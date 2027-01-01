@@ -23,8 +23,8 @@ module InvoicesTracker
     module_function
 
     # Does what the command line `argv` asks for and gives the status to exit
-    # with: 0 when it is done, 1 when the release cannot be made, and 2 for a
-    # command line that cannot be read.
+    # with: 0 when it is done, 1 when the release cannot be made or git fails in
+    # the checkout, and 2 for a command line that cannot be read.
     def main(argv)
       request = LocalReleaseRequest.parse(argv)
       return help if request.command == :help
@@ -39,6 +39,9 @@ module InvoicesTracker
     rescue LocalReleaseRequest::UsageError => e
       $stderr.puts e.message, "", LocalReleaseRequest::USAGE
       2
+    rescue LocalReleaseRepository::GitError => e
+      $stderr.puts LogText.line(e.message)
+      1
     end
 
     # Prints the usage, which was asked for.

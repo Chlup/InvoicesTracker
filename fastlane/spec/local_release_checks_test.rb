@@ -3,6 +3,7 @@
 require "json"
 require "minitest/autorun"
 require "invoices_tracker/local_release_checks"
+require "invoices_tracker/local_release_repository"
 
 # The read-only check of a local release, with a repository and a gh that are made up.
 class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
@@ -25,8 +26,14 @@ class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
   DEFAULT_WORKFLOWS = ["api", "repos/Chlup/InvoicesTracker/contents/.github/workflows"].freeze
   BUILT_WORKFLOWS = ["api", "repos/Chlup/InvoicesTracker/contents/.github/workflows?ref=#{HEAD}"].freeze
   RUNS_CALL = ["api", "repos/Chlup/InvoicesTracker/actions/workflows/release.yml/runs?per_page=100"].freeze
+  APPCAST_CALL = [
+    "api", "-H", "Accept: application/octet-stream", "repos/Chlup/InvoicesTracker/releases/assets/7"
+  ].freeze
 
   NOT_FOUND = ["", "gh: Not Found (HTTP 404)\n", false].freeze
+
+  # A feed as `generate_appcast` writes it, whose one update is build 10.
+  APPCAST = File.read(File.join(__dir__, "fixtures", "appcast.xml"), encoding: Encoding::UTF_8)
 
   # What the repository answers. `branches` maps a name to its commit, nil for one that is not on GitHub, or to an
   # exception to raise; `numbers` is the branch's pair, or an exception.
@@ -177,13 +184,34 @@ class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
     assert_equal ["cannot read the version from the branch's project: there is no project"], result.problems
   end
 
-  def test_a_remote_that_cannot_be_asked_is_one_problem
-    unreachable = RuntimeError.new("git ls-remote origin failed")
+  # origin may be reached over SSH, where signing in with gh changes nothing.
+  def test_a_remote_that_cannot_be_asked_is_one_problem_with_advice_about_git
+    unreachable = InvoicesTracker::LocalReleaseRepository::RemoteError.new("git ls-remote origin failed")
     result = gather("--deploy", typed: { "--changelog" => "Fixes" },
                     repository: repository(branches: { "topic" => unreachable, "main" => unreachable }))
 
-    assert_equal ["GitHub could not be asked — git ls-remote origin failed; sign in with gh auth login"],
-                 result.problems
+    assert_equal ["GitHub could not be asked — git ls-remote origin failed; " \
+                  "check the network and git's access to origin"], result.problems
+  end
+
+  def test_a_build_the_latest_release_outruns_and_a_changed_workflow_file_stop_a_deploy
+    feed = APPCAST.sub("<sparkle:version>10</sparkle:version>", "<sparkle:version>30</sparkle:version>")
+    refute_equal APPCAST, feed
+    changed = {
+      type: "file", path: ".github/workflows/release.yml", sha: "abc"
+    }
+    answers = {
+      LATEST_CALL => printed(tag_name: "v1.19.0-30", assets: [{ name: "appcast.xml", id: 7 }]),
+      APPCAST_CALL => [feed, "", true], BUILT_WORKFLOWS => printed([changed])
+    }
+
+    result = gather("--deploy", typed: { "--changelog" => "Fixes" }, gh: fake_gh(answers))
+
+    assert_equal [
+      "build 22 is not higher than 30, the newest published build",
+      "the branch adds or changes .github/workflows/release.yml compared with the default branch — GitHub would " \
+      "refuse to publish the release; merge the default branch into it, or land the workflow change there first"
+    ], result.problems
   end
 
   def test_every_question_to_github_that_fails_is_a_problem_of_its_own

@@ -68,6 +68,20 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   NO_KEYS = "fastlane/.env is missing — copy fastlane/.env.example and fill it in"
   STALE_SCRIPTS = "the release scripts of this checkout are not those of main — update the checkout"
 
+  UNREACHABLE = "GitHub could not be asked — git ls-remote origin failed; check the network and git's access to origin"
+
+  # A git that fails the subcommand FAKE_GIT_FAILS names and hands every other call to the real one.
+  FAKE_GIT = <<~'SH'
+    #!/bin/sh
+    for argument in "$@"; do
+      if [ "$argument" = "$FAKE_GIT_FAILS" ]; then
+        echo 'fatal: made up for a test' >&2
+        exit 128
+      fi
+    done
+    exec /usr/bin/git "$@"
+  SH
+
   # The pair that the scratch project builds.
   NUMBERS = ["--version", "1.18.0", "--build", "22"].freeze
 
@@ -194,8 +208,7 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
       answer, _stderr, status = check(checkout, *NUMBERS, "--branch", "nope")
 
       assert_equal 1, status.exitstatus
-      assert_equal ["GitHub could not be asked — git ls-remote origin failed; sign in with gh auth login"],
-                   answer["problems"]
+      assert_equal [UNREACHABLE], answer["problems"]
       assert_nil answer["commit"]
     end
   end
@@ -251,8 +264,20 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
       stdout, _stderr, status = release_local(checkout, "suggest-branches")
 
       assert_equal 0, status.exitstatus
-      assert_equal [[], "GitHub could not be asked — git ls-remote origin failed; sign in with gh auth login"],
-                   JSON.parse(stdout).values_at("branches", "note")
+      assert_equal [[], UNREACHABLE], JSON.parse(stdout).values_at("branches", "note")
+    end
+  end
+
+  # git takes names that the release workflow does not, and such a branch could not be built once chosen.
+  def test_suggested_branches_leave_out_names_a_release_would_refuse
+    with_checkout do |checkout|
+      %w[a-old b-mid c-new with+plus with#hash].each_with_index do |name, month|
+        push_branch(checkout, name, month + 1)
+      end
+
+      stdout, stderr, _status = release_local(checkout, "suggest-branches")
+
+      assert_equal ["main", "c-new", "b-mid", "a-old"], JSON.parse(stdout)["branches"], stderr
     end
   end
 
@@ -334,6 +359,47 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     end
   end
 
+  def test_a_git_failure_of_the_checkout_itself_is_one_line_and_no_answer
+    deploy = [*NUMBERS, "--deploy", "--changelog", "Fixes"]
+    cases = {
+      "rev-parse" => [["check", *NUMBERS], ["suggest-numbers", "--branch", "main"], NUMBERS],
+      "log" => [["check", *NUMBERS]],
+      "diff" => [["check", *deploy], deploy],
+      "for-each-ref" => [["suggest-branches"]]
+    }
+
+    with_checkout do |checkout|
+      write_tool(File.join(checkout.bin, "git"), FAKE_GIT)
+      cases.each do |subcommand, command_lines|
+        command_lines.each do |argv|
+          stdout, stderr, status = release_local(checkout, *argv, env: { "FAKE_GIT_FAILS" => subcommand })
+
+          assert_equal ["", "git #{subcommand} failed\n", 1], [stdout, stderr, status.exitstatus], argv.join(" ")
+        end
+      end
+
+      write_tool(File.join(checkout.bin, "git"), "#!/nonexistent\n")
+      stdout, stderr, status = release_local(checkout, "suggest-branches")
+
+      assert_equal ["", 1], [stdout, status.exitstatus], stderr
+      assert_equal ["git could not be run — No such file or directory - git\n"], stderr.lines
+    end
+  end
+
+  # Automatic maintenance packs refs and prunes the records of worktrees, which is more than a look may do.
+  def test_a_fetch_starts_no_maintenance_of_the_repository
+    with_checkout do |checkout|
+      trace = File.join(checkout.root, "trace.log")
+      [["check", *NUMBERS], ["suggest-branches"]].each do |argv|
+        release_local(checkout, *argv, env: { "GIT_TRACE" => trace })
+      end
+
+      lines = File.readlines(trace)
+      assert_equal 2, lines.grep(/built-in: git fetch /).size, "the trace shows both fetches"
+      assert_empty lines.grep(/maintenance run|gc --auto/)
+    end
+  end
+
   def test_czech_text_comes_through_whatever_the_locale
     with_checkout do |checkout|
       push(checkout, "README", "Víc\n", message: "Přidat české texty")
@@ -360,23 +426,29 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   end
 
   def test_help_prints_the_usage_and_exits_zero
-    ["--help", "-h"].each do |flag|
-      stdout, stderr, status = Open3.capture3(WITHOUT_BUNDLER, SCRIPT, flag, chdir: REPO_ROOT)
+    with_checkout do |checkout|
+      ["--help", "-h"].each do |flag|
+        stdout, stderr, status = release_local(checkout, flag)
 
-      assert_equal 0, status.exitstatus, stderr
-      assert_includes stdout, "Usage: Scripts/release-local.sh --version X --build N"
-      assert_empty stderr
+        assert_equal 0, status.exitstatus, stderr
+        assert_includes stdout, "Usage: Scripts/release-local.sh --version X --build N"
+        assert_empty stderr
+      end
+      assert_empty calls(checkout)
     end
   end
 
   def test_a_command_line_that_cannot_be_read_prints_the_usage_to_standard_error
-    [["--frobnicate"], ["check", "--version"], ["--deploy", "--deploy"]].each do |argv|
-      stdout, stderr, status = Open3.capture3(WITHOUT_BUNDLER, SCRIPT, *argv, chdir: REPO_ROOT)
+    with_checkout do |checkout|
+      [["--frobnicate"], ["check", "--version"], ["--deploy", "--deploy"]].each do |argv|
+        stdout, stderr, status = release_local(checkout, *argv)
 
-      assert_equal 2, status.exitstatus, argv.inspect
-      assert_empty stdout, argv.inspect
-      assert_includes stderr, "Usage: Scripts/release-local.sh", argv.inspect
-      assert_includes stderr, argv.last, argv.inspect
+        assert_equal 2, status.exitstatus, argv.inspect
+        assert_empty stdout, argv.inspect
+        assert_includes stderr, "Usage: Scripts/release-local.sh", argv.inspect
+        assert_includes stderr, argv.last, argv.inspect
+      end
+      assert_empty calls(checkout)
     end
   end
 
