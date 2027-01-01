@@ -7,6 +7,15 @@ require "invoices_tracker/failed_tests"
 class InvoicesTrackerFailedTestsTest < Minitest::Test
   FailedTests = InvoicesTracker::FailedTests
 
+  # Failure texts that Xcode writes when the test process ended other than by a crash report: it was killed, it quit,
+  # or it ended so often that xcodebuild gave up on it.
+  ENDED_PROCESS_TEXTS = [
+    "Test crashed with signal kill.",
+    "Test crashed with signal term.",
+    "The test runner exited with code 0 before finishing running tests. This may be due to your code calling 'exit'.",
+    "Exceeded max restart count of 2. (Underlying Error: Test crashed with signal kill.)"
+  ].freeze
+
   # Texts that `xcresulttool get test-results summary` never prints for a run.
   NO_SUMMARIES = ["secret nonsense", "[]", '{"a":1}'].freeze
 
@@ -31,6 +40,30 @@ class InvoicesTrackerFailedTestsTest < Minitest::Test
 
     error = assert_raises(ArgumentError) { FailedTests.to_run_again(summary) }
     assert_includes error.message, "crashed"
+  end
+
+  def test_a_test_process_that_was_killed_or_quit_is_never_settled_by_a_second_run
+    ENDED_PROCESS_TEXTS.each do |text|
+      summary = summary_json(failures: [
+                               failure("InvoicesTrackerTests", "ScreenTests/opens()"),
+                               failure("InvoicesTrackerTests", "ScreenTests/closes()", text: text)
+                             ])
+
+      error = assert_raises(ArgumentError, text) { FailedTests.to_run_again(summary) }
+      assert_includes error.message, "crashed, was killed or quit", text
+    end
+  end
+
+  # Only how a text starts says that the process ended. An expectation may well quote such words.
+  def test_a_failure_that_only_quotes_the_words_of_an_ended_process_runs_again
+    ["Crash:", *ENDED_PROCESS_TEXTS].each do |text|
+      summary = summary_json(failures: [
+                               failure("InvoicesTrackerTests", "ScreenTests/opens()",
+                                       text: "Expectation failed: message == \"#{text}\"")
+                             ])
+
+      assert_equal ["InvoicesTrackerTests/ScreenTests/opens()"], FailedTests.to_run_again(summary), text
+    end
   end
 
   def test_a_failed_run_that_names_no_test_is_never_settled_by_a_second_run

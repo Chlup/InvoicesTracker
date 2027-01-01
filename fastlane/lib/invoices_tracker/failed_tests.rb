@@ -8,8 +8,12 @@ module InvoicesTracker
   # bundle: which tests to run again after a failed run, and whether that second
   # run passed them. Pure: the lane runs the tests and reads the summaries.
   module FailedTests
-    # How the text of a failure starts when the test process crashed.
-    CRASH_PREFIX = "Crash:"
+    # How the text of a failure starts when the test process ended while tests
+    # ran: it crashed, it was killed, it quit, or it did so again and again
+    # until xcodebuild gave up on it.
+    ENDED_PROCESS_PREFIXES = [
+      "Crash:", "Test crashed with signal", "The test runner exited with code", "Exceeded max restart count"
+    ].freeze
 
     # What each entry of `testFailures` must give, as text.
     FAILURE_FIELDS = %w[targetName testIdentifierString failureText].freeze
@@ -21,9 +25,10 @@ module InvoicesTracker
     # The same, when the run failed with no test to run again.
     NONE_NAMED = "the run failed and its summary names no failed test, so a second run cannot settle it"
 
-    # The same, after a crash: which tests did not run cannot be told from those
-    # that failed.
-    CRASHED = "the test process crashed, so not every test ran, and a second run of the named tests cannot settle it"
+    # The same, after the test process ended: which tests did not finish cannot
+    # be told from those that failed.
+    ENDED = "the test process crashed, was killed or quit, so the summary may name tests that never finished, " \
+            "and a second run of the named tests cannot settle it"
 
     module_function
 
@@ -31,13 +36,14 @@ module InvoicesTracker
     # order of `testFailures`, as `-only-testing` takes them:
     # `<test target>/<test identifier>`. Raises ArgumentError when a second run
     # must not decide: `summary_json` is no summary, it names no failure, or a
-    # failure is a crash, which lists every test of the run that did not finish,
-    # and even one that passed. No message quotes the summary.
+    # failure says that the test process ended, as such a summary may list
+    # tests that did not finish, and even one that passed. No message quotes the
+    # summary.
     def to_run_again(summary_json)
       failures = parse(summary_json)["testFailures"]
       raise ArgumentError, UNREADABLE unless failures.is_a?(Array) && failures.all? { |failure| complete?(failure) }
       raise ArgumentError, NONE_NAMED if failures.empty?
-      raise ArgumentError, CRASHED if failures.any? { |failure| failure["failureText"].start_with?(CRASH_PREFIX) }
+      raise ArgumentError, ENDED if failures.any? { |failure| ended_process?(failure) }
 
       failures.map { |failure| "#{failure['targetName']}/#{failure['testIdentifierString']}" }.uniq
     end
@@ -64,6 +70,13 @@ module InvoicesTracker
       {}
     end
     private_class_method :parse
+
+    # Whether an entry of `testFailures` says that the test process ended. Only
+    # how its text starts says so: a failed expectation may quote such words.
+    def ended_process?(failure)
+      failure["failureText"].start_with?(*ENDED_PROCESS_PREFIXES)
+    end
+    private_class_method :ended_process?
 
     # Whether an entry of `testFailures` gives everything asked of it.
     def complete?(failure)

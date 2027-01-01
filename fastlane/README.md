@@ -383,8 +383,9 @@ local release runs at a time.
 
 The tests leave out the four timing suites, as on the runner. When tests fail,
 only those run once more, on their own, and the release goes on if all of them
-pass then. It stops if one fails again, if the test process crashed, and if the
-run failed without naming a failed test, as after a build error. The output
+pass then. It stops if one fails again, if the test process crashed, was killed
+or quit, and if the run failed without naming a failed test, as after a build
+error. The output
 names every test that needed the second run, and when they passed it says so in
 the line `Tests that needed a second run: …`.
 

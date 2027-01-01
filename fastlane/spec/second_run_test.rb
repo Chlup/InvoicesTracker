@@ -97,6 +97,10 @@ class InvoicesTrackerSecondRunTest < Minitest::Test
     assert_stops_without_a_second_run(failed_summary(text: "Crash: InvoicesTracker at main"), "crashed")
   end
 
+  def test_a_test_process_that_was_killed_stops_the_release_without_a_second_run
+    assert_stops_without_a_second_run(failed_summary(text: "Test crashed with signal kill."), "was killed")
+  end
+
   def test_a_failed_run_that_names_no_test_stops_the_release_without_a_second_run
     assert_stops_without_a_second_run(failed_summary(identifiers: []), "names no failed test")
   end
