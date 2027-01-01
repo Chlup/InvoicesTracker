@@ -20,7 +20,7 @@ module InvoicesTracker
     # - `changelog`: the release notes exactly as typed, empty unless typed.
     # - `skip_tests`, `deploy`: whether the flag was given.
     # - `commit`: the commit of the branch that the person confirmed, nil when
-    #   none is named.
+    #   none is named. Bytes of it that are no UTF-8 become U+FFFD.
     Request = Struct.new(
       :command, :branch, :version, :build, :changelog, :skip_tests, :deploy, :commit,
       keyword_init: true
@@ -61,6 +61,10 @@ module InvoicesTracker
 
     # A commit named in full, as git prints it.
     COMMIT_FORMAT = /\A[0-9a-f]{40}\z/
+
+    # The problem of release notes whose bytes are no UTF-8, as those of a file
+    # in an older encoding are.
+    CHANGELOG_NOT_UTF8 = "the changelog is not UTF-8 text — save the notes as UTF-8 and pass them again"
 
     # The help text of Scripts/release-local.sh.
     USAGE = <<~TEXT
@@ -114,10 +118,12 @@ module InvoicesTracker
     end
 
     # The problems with the typed values of `request` that show without asking
-    # anyone, all of them: the branch, the version, the build and the commit.
+    # anyone, all of them: the branch, the version, the build, the release notes
+    # and the commit.
     def format_errors(request)
       found = branch_errors(request.branch)
       found.concat(BuildSettings.typed_format_errors(version: request.version, build: request.build))
+      found << CHANGELOG_NOT_UTF8 unless request.changelog.valid_encoding?
       if request.commit && !COMMIT_FORMAT.match?(request.commit)
         found << "the commit '#{request.commit}' is not a full hash of 40 lower-case hex digits"
       end
@@ -153,7 +159,7 @@ module InvoicesTracker
         changelog: values.fetch(:changelog, ""),
         skip_tests: values.fetch(:skip_tests, false),
         deploy: values.fetch(:deploy, false),
-        commit: values[:commit]
+        commit: values[:commit]&.scrub
       )
     end
     private_class_method :request

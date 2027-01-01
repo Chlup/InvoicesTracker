@@ -97,7 +97,7 @@ module InvoicesTracker
           "subject" => result.subject, "version" => request.version, "build" => request.build,
           "skip_tests" => request.skip_tests, "deploy" => request.deploy,
           "tag" => (ReleaseNaming.tag(**numbers) if BuildSettings.typed_format_errors(**numbers).empty?),
-          "changelog" => ReleaseNotes.normalize(request.changelog)
+          "changelog" => (ReleaseNotes.normalize(request.changelog) if request.changelog.valid_encoding?)
         },
         ready ? 0 : 1
       )

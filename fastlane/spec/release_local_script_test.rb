@@ -301,6 +301,36 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     end
   end
 
+  # As the notes of a file that an old editor saved in Windows-1250, and a commit of stray bytes.
+  def test_release_notes_and_a_commit_that_are_not_utf8_are_problems_like_the_others
+    not_utf8 = "the changelog is not UTF-8 text — save the notes as UTF-8 and pass them again"
+    options = ["--version", "1.19.0", "--build", "22", "--changelog", "Opraveno \xF8".b]
+    other_version = "the branch's MARKETING_VERSION is 1.18.0, not the typed 1.19.0 — bump it in a PR first"
+    bad_commit = "the commit '\u{FFFD}' is not a full hash of 40 lower-case hex digits"
+
+    with_checkout do |checkout|
+      [[], ["--deploy"]].each do |deploy|
+        answer, stderr, status = check(checkout, *options, *deploy, "--commit", "\xF8".b)
+
+        assert_equal [1, ""], [status.exitstatus, stderr], deploy.inspect
+        assert_equal [not_utf8, bad_commit, other_version], answer["problems"], deploy.inspect
+        assert_nil answer["changelog"], deploy.inspect
+
+        release = release(checkout, *options, *deploy)
+
+        assert_equal [1, ""], [release.status.exitstatus, release.stderr], release.stdout
+        assert_includes release.own_lines, "  • #{not_utf8}"
+        assert_includes release.own_lines, "  • #{other_version}"
+        refute_includes release.stdout.b, "\xF8".b
+        assert_empty steps(checkout)
+      end
+
+      stdout, _stderr, _status = release_local(checkout, "check", *options, "--commit", "\xF8".b)
+
+      refute_includes stdout.b, "\xF8".b
+    end
+  end
+
   def test_a_branch_that_moved_since_it_was_confirmed_is_refused
     with_checkout do |checkout|
       confirmed = head_of(checkout, "main")

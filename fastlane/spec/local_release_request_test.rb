@@ -8,6 +8,8 @@ class InvoicesTrackerLocalReleaseRequestTest < Minitest::Test
 
   COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
+  NOT_UTF8 = "the changelog is not UTF-8 text — save the notes as UTF-8 and pass them again"
+
   def parse(*argv)
     Request.parse(argv)
   end
@@ -103,6 +105,24 @@ class InvoicesTrackerLocalReleaseRequestTest < Minitest::Test
       assert_equal 1, found.size, branch.inspect
       assert_includes found.first, "is not a branch name", branch.inspect
     end
+  end
+
+  # As the bytes of a file that an old editor saved in Windows-1250.
+  def test_release_notes_that_are_not_utf8_are_a_format_error_beside_the_others
+    assert_equal [NOT_UTF8], format_errors("--changelog" => "Opraveno \x9Elut\xE9 pole".b)
+    assert_empty format_errors("--changelog" => "Opraveno žluté pole".b)
+    assert_equal [
+      "the typed version 'v1' is not X.Y or X.Y.Z",
+      NOT_UTF8,
+      "the commit 'ABC' is not a full hash of 40 lower-case hex digits"
+    ], format_errors("--version" => "v1", "--changelog" => "\xF8".b, "--commit" => "ABC")
+  end
+
+  def test_a_commit_that_is_not_utf8_is_refused_without_its_bytes
+    found = format_errors("--commit" => "abc\xF8".b)
+
+    assert_equal ["the commit 'abc\u{FFFD}' is not a full hash of 40 lower-case hex digits"], found
+    assert found.first.valid_encoding?
   end
 
   def test_every_format_error_is_reported_at_once

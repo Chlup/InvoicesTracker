@@ -165,6 +165,22 @@ class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
     refute_includes gh_calls.map(&:last), TAG_CALL.last
   end
 
+  def test_release_notes_that_are_not_utf8_are_one_problem_and_the_others_are_still_named
+    not_utf8 = "the changelog is not UTF-8 text — save the notes as UTF-8 and pass them again"
+    typed = { "--changelog" => "\xF8".b }
+    other_numbers = "the branch's CURRENT_PROJECT_VERSION is 23, not the typed 22 — bump it in a PR first"
+
+    result = gather(typed: typed, repository: repository(numbers: ["1.18.0", "23"]))
+
+    assert_equal [not_utf8, other_numbers], result.problems
+
+    result = gather("--deploy", typed: typed, repository: repository(scripts_differ: true),
+                                gh: fake_gh(TAG_CALL => printed(ref: "refs/tags/v1.18.0-22")))
+
+    assert_equal [not_utf8, "the release v1.18.0-22 already exists — choose a new build number", STALE_SCRIPTS],
+                 result.problems
+  end
+
   def test_a_branch_that_is_refused_by_its_format_is_not_asked_about
     result = gather(typed: { "--branch" => "a..b", "--commit" => CONFIRMED }, repository: repository(branches: {}))
 

@@ -162,11 +162,12 @@ module InvoicesTracker
 
     # The problems of a deploy apart from the release scripts: gh, those of
     # DeployPreflight.release_errors, the account, and the runs of the release
-    # workflow that are not over.
+    # workflow that are not over. Release notes that are no UTF-8 are a problem
+    # of the formats: scrubbed, they can be read here, and do not count as empty.
     def deploy_problems(request, commit, gh)
       problems = gh ? [] : [NO_GH]
       facts = deploy_facts(
-        version: request.version, build: request.build, changelog: request.changelog, commit: commit, gh: gh,
+        version: request.version, build: request.build, changelog: request.changelog.scrub, commit: commit, gh: gh,
         problems: problems
       )
       problems.concat(DeployPreflight.release_errors(facts))
