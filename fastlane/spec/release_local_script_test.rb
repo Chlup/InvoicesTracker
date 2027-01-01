@@ -915,6 +915,28 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     end
   end
 
+  # Unlike the dmg lane, which removes it as its build starts.
+  def test_an_earlier_dmg_stays_until_a_new_one_is_complete
+    with_checkout do |checkout|
+      earlier = in_checkout(checkout, DMG)
+      FileUtils.mkdir_p(File.dirname(earlier))
+      File.write(earlier, "an earlier image")
+
+      assert_equal 1, release(checkout, *NUMBERS, env: { "FAKE_FAILS" => "release_dmg" }).status.exitstatus
+      assert_equal "an earlier image", File.read(earlier), "after a build that failed"
+
+      stopped = release(checkout, *NUMBERS, env: { "FAKE_WAITS" => "release_dmg" }) do |pid|
+        assert wait_until { steps(checkout).count { |step| step["step"] == "release_dmg" } == 2 }, "no second build"
+        Process.kill("TERM", pid)
+      end
+      assert_equal 143, stopped.status.exitstatus, stopped.stdout
+      assert_equal "an earlier image", File.read(earlier), "after a run that was stopped"
+
+      assert_equal 0, release(checkout, *NUMBERS).status.exitstatus
+      assert_equal "the image of #{head_of(checkout, 'main')}", File.read(earlier), "after a run that made one"
+    end
+  end
+
   def test_a_second_signal_does_not_cut_the_removal_of_the_copy_short
     with_checkout do |checkout|
       write_tool(File.join(checkout.bin, "git"), SLOW_GIT)
