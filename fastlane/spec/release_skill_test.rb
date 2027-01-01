@@ -24,9 +24,26 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
 
   # The choices that are offered word for word.
   CHOICES = [
-    "`main` (default)", "Run tests (default)", "Skip tests", "DMG only (default)", "Publish the release",
-    "Start the release", "Change something"
+    "`main` (default)", "Stop, I need other numbers", "Build the DMG without publishing", '"Stop"',
+    "Run tests (default)", "Skip tests", "DMG only (default)", "Publish the release", "Start the release",
+    "Change something"
   ].freeze
+
+  # What the skill never does, each rule as a whole sentence, so that one that is turned around does not pass.
+  NEVER = [
+    "It never reads `fastlane/.env`, a `.p8` file or anything in the keychain.",
+    "It never releases without the confirmation.",
+    "It never runs a deploy again by itself.",
+    "It never deletes a release, a draft or a tag.",
+    "It never cancels a run on GitHub by itself.",
+    "It never changes `.claude/settings.json`.",
+    "It never raises, commits or pushes a version or build number.",
+    "It never fills in a value that the user did not give or pick."
+  ].freeze
+
+  # The lines by which a run names what it made. The build prints a line with `DMG:` of its own before any test, with
+  # the path in the temporary copy, so only the script's prefix tells them apart.
+  OWN_LINES = ["commit: ", "release: ", "DMG: "].freeze
 
   def test_the_skill_is_there_under_its_name
     assert File.file?(SKILL), "there is no #{SKILL}"
@@ -44,6 +61,23 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
     assert_match(/Not for the GitHub/, description)
     assert_match(/compil/, description)
     assert_match(/verif/, description)
+    assert_match(/local build or a local release/, description.gsub(/\s+/, " "))
+  end
+
+  # "Local build" also reads as compiling the app, which is not what is meant.
+  def test_a_request_for_a_local_build_of_a_branch_means_the_dmg_of_the_skill
+    scope = section("## Scope")
+
+    assert_includes scope, '"Make a local build of main, skip the tests."'
+    assert_match(/means the DMG of this skill\. Compiling the app and verifying a change are not meant\./, scope)
+  end
+
+  def test_a_waiting_run_on_github_starts_nothing_and_cancelling_it_is_the_users_decision
+    scope = section("## Scope")
+
+    assert_match(/waits for a runner, you may say that this skill exists, but start nothing\./, scope)
+    assert_match(/deploy from this Mac is refused while a run of the workflow "Release" is unfinished/, scope)
+    assert_match(/cancelling that run is the user's decision/, scope)
   end
 
   def test_the_skill_names_no_option_and_no_subcommand_that_the_script_lacks
@@ -69,6 +103,47 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
     CHOICES.each { |choice| assert_includes prose, choice }
   end
 
+  def test_the_skill_fills_in_nothing_by_itself
+    assert_includes section("## 1. Gather the request"), "fill in nothing silently, a default included."
+  end
+
+  def test_both_numbers_in_the_request_skip_their_question
+    assert_match(/gives both the version and the build, skip this question: `check` compares them with the branch/,
+                 section("## 1. Gather the request"))
+  end
+
+  def test_a_deploy_of_numbers_that_cannot_be_deployed_asks_whether_to_build_without_publishing
+    gather = section("## 1. Gather the request")
+
+    assert_match(/asks for a deploy and `problems` says that the pair cannot be deployed/, gather)
+    assert_includes gather, '"Build the DMG without publishing" or "Stop".'
+    assert_includes gather, "drops the deploy and the changelog"
+  end
+
+  # Raising the numbers is not the only way past a tag that only a failed publish left.
+  def test_the_skill_points_to_the_other_way_past_a_tag_that_a_failed_publish_left
+    assert_match(/tag that a failed publish left[^:]*: raising the numbers is one way out, and `fastlane\/README\.md`, \
+"When it fails", describes the other\./, section("## 1. Gather the request"))
+  end
+
+  # A note also says that there is no such branch, which is no matter of numbers.
+  def test_the_skill_asks_for_the_branch_again_when_the_note_is_about_the_branch
+    assert_match(/no such branch, or that the name is not a branch name, ask for the branch again\./,
+                 section("## 1. Gather the request"))
+  end
+
+  def test_the_skill_asks_for_confirmation_every_time
+    confirm = section("## 3. Confirm with the user")
+
+    assert_includes confirm, "Ask it every time: a yes in the request does not replace it."
+    assert_includes confirm, 'Without "Start the release", release nothing.'
+  end
+
+  # Whether a prompt comes depends on the permission mode of the session.
+  def test_the_skill_promises_no_permission_prompt
+    assert_match(/session may ask for permission/, section("## 4. Run it"))
+  end
+
   # macOS asks for the Sparkle key with a button that would let every program read it from then on.
   def test_the_skill_says_to_allow_the_sparkle_key_once_and_never_for_good
     assert_match(/login password[^.]*Allow, never Always Allow/, prose)
@@ -79,16 +154,32 @@ class InvoicesTrackerReleaseSkillTest < Minitest::Test
     assert_match(/background/, section("## 4. Run it"))
   end
 
+  def test_the_report_reads_the_lines_of_the_script_by_their_prefix
+    OWN_LINES.each do |line|
+      assert_includes section("## 5. Report"), "`release-local: #{line}`"
+      refute_includes prose, "`#{line}`", "without the prefix a line of the build reads the same"
+    end
+  end
+
   def test_the_skill_takes_a_dmg_for_new_only_when_the_run_named_it
-    assert_includes section("## 5. Report"), "`DMG: `"
-    assert_includes section("## 5. Report"), "Tests that needed a second run:"
+    report = section("## 5. Report")
+
+    assert_match(/new one only when the run named it, in its `release-local: DMG: ` line or in "the update feed could \
+not be made, the DMG is"\./, report)
+    assert_includes report, "Otherwise do not take a DMG there for the new one."
+  end
+
+  def test_the_report_names_the_tests_of_a_second_run_after_a_failure_too
+    report = section("## 5. Report")
+
+    assert_includes report, "Tests that needed a second run:"
+    assert_match(/After a failure or a stop report[^:]*second run/, report)
   end
 
   def test_the_skill_says_what_it_never_does
-    never = section("## What this skill never does")
+    rules = section("## What this skill never does").split(" - ").drop(1).map(&:strip)
 
-    ["fastlane/.env", ".p8", "keychain", "draft", "tag", ".claude/settings.json", "without the confirmation"]
-      .each { |word| assert_includes never, word }
+    assert_equal NEVER, rules
   end
 
   private

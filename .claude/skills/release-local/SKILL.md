@@ -2,8 +2,9 @@
 name: release-local
 description: >-
   Use when the user explicitly asks to build or publish a release of this app
-  (InvoicesTracker) on this Mac. Not for the GitHub "Release" workflow, for
-  compiling the app or for verifying a change.
+  (InvoicesTracker) on this Mac, or asks for a local build or a local release of
+  a branch. Not for the GitHub "Release" workflow, for compiling the app or for
+  verifying a change.
 argument-hint: "[branch] [version (build)] [skip tests] [publish] [release notes]"
 ---
 
@@ -16,17 +17,19 @@ workflow makes on GitHub: a signed, notarized DMG and, with deploy, the GitHub
 release that installed copies are offered as an update. `fastlane/README.md`,
 "Release from this Mac", says what it needs and what it leaves.
 
-Start only on the user's explicit request. Never start on your own initiative,
-for example because a run on GitHub is waiting for a runner.
+A request for a local build or a local release of a branch, such as "Make a
+local build of main, skip the tests.", means the DMG of this skill. Compiling
+the app and verifying a change are not meant.
+
+Start only on the user's explicit request, never on your own initiative. When a
+run on GitHub waits for a runner, you may say that this skill exists, but start
+nothing. A deploy from this Mac is refused while a run of the workflow "Release"
+is unfinished, and cancelling that run is the user's decision.
 
 Run the script from the root of the checkout or worktree that the session works
 in. It builds the branch as GitHub has it, so what is not pushed is not in the
-release. The DMG goes to `build/` of that checkout. `--help` lists the commands
-and options:
-
-```bash
-Scripts/release-local.sh --help
-```
+release. The DMG goes to `build/` of that checkout.
+`Scripts/release-local.sh --help` lists its commands and options.
 
 ## 1. Gather the request
 
@@ -46,21 +49,28 @@ The questions, in this order:
    Scripts/release-local.sh suggest-branches
    ```
 
-2. **Version and build.** One question, because a release takes only the pair
-   that the branch has:
+2. **Version and build.** When the request gives both the version and the build,
+   skip this question: `check` compares them with the branch. Otherwise ask one
+   question, because a release takes only the pair that the branch has:
 
    ```bash
    Scripts/release-local.sh suggest-numbers --branch 'main'
    ```
 
-   Offer two choices: the pair it prints, as `<version> (<build>)`, and "Stop:
-   the numbers have to be raised first". If the user named another pair, say
-   that the numbers are raised in a pull request first.
+   Offer two choices: the pair it prints, as `<version> (<build>)`, and "Stop, I
+   need other numbers". Other numbers are raised in a pull request first.
 
    When `problems` is not empty, say them at once. The pair can still be built
-   without deploy. For a deploy the problems have to be solved first: when the
-   release exists already, or the build is not higher than the newest published
-   one, the numbers have to be raised in a pull request.
+   without deploy, but a deploy needs them solved: when that release is
+   published already, or the build is not higher than the newest published one,
+   the numbers have to be raised in a pull request. A tag that a failed publish
+   left stops a deploy too: raising the numbers is one way out, and
+   `fastlane/README.md`, "When it fails", describes the other.
+
+   When the request asks for a deploy and `problems` says that the pair cannot
+   be deployed, ask this in place of the version question: "Build the DMG
+   without publishing" or "Stop". The first drops the deploy and the changelog,
+   which the form in step 3 shows.
 
 3. **Tests.** "Run tests (default)" or "Skip tests".
 
@@ -69,10 +79,12 @@ The questions, in this order:
 5. **Changelog.** Only with "Publish the release". Ask in plain text for the
    release notes. Keep the user's text word for word. Never write or improve it.
 
-Both `suggest-` commands print JSON. A `note` says what could not be found out:
-mention it in one line. With a note and no `problems`, `deployable: false` only
-means that this could not be found out. Without suggestions, ask in plain text.
-A command that prints no JSON failed: report what it printed.
+Both `suggest-` commands print JSON. A `note` says what got no answer or what is
+wrong: mention it in one line. When it says that there is no such branch, or
+that the name is not a branch name, ask for the branch again. With any other
+note and no `problems`, `deployable: false` does not say that the pair is used
+up. Without suggestions, ask in plain text. A command that prints no JSON
+failed: report what it printed.
 
 ## 2. Check it
 
@@ -137,8 +149,8 @@ Scripts/release-local.sh --branch 'main' --version '1.18.0' --build '22' --commi
 A shell variable does not last from one command to the next, so a here-document
 for the changelog is written again, in front of the script in the same command.
 Do not pipe the script into another program or put another command behind it, so
-that its exit status stays visible. The session asks for permission to run it.
-That is intended.
+that its exit status stays visible. The session may ask for permission to run
+it, which is intended.
 
 A release takes a while. Wait for the host to report that it ended, and start no
 other one meanwhile.
@@ -152,23 +164,25 @@ Exit status 0 means done, 1 failed, 2 a command line that cannot be read, and
 128 plus the signal's number a run that was stopped. The script's own lines
 start with `release-local: `. Read the end of the output. Then search all of it
 for `Tests that needed a second run:`, which the build prints long before the
-end.
+end, and only when the second run passed.
 
 After a success report:
 
-- the commit, the version and build, from `commit: ` and `release: `;
-- the DMG's path, from `DMG: `;
+- the commit, the version and build, from `release-local: commit: ` and
+  `release-local: release: `;
+- the DMG's path, from `release-local: DMG: `;
 - with deploy, the release's address, from the publish script's line
   `Published`;
 - the tests that needed a second run, or that none did, or that the tests were
   skipped.
 
-After a failure or a stop report which step stopped, why, and what is left:
+After a failure or a stop report which step stopped, why, which tests needed a
+second run, and what is left:
 
 - The temporary copy is removed. The script says so if it could not remove it.
-- A DMG in `build/` is the new one only when the run named it, in its `DMG: `
-  line or in "the update feed could not be made, the DMG is". Otherwise a DMG
-  there is from an earlier run.
+- A DMG in `build/` is the new one only when the run named it, in its
+  `release-local: DMG: ` line or in "the update feed could not be made, the DMG
+  is". Otherwise do not take a DMG there for the new one.
 - Before the line `release-local: publishing`, nothing was published.
 - If the release scripts of the checkout changed or could not be compared, the
   DMG and `build/feed` stay, and the output says how to publish them.
@@ -185,6 +199,7 @@ Show a command that publishes, and run it only if the user then asks for it.
 - It never releases without the confirmation.
 - It never runs a deploy again by itself.
 - It never deletes a release, a draft or a tag.
+- It never cancels a run on GitHub by itself.
 - It never changes `.claude/settings.json`.
 - It never raises, commits or pushes a version or build number.
 - It never fills in a value that the user did not give or pick.

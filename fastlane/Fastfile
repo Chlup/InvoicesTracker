@@ -885,8 +885,9 @@ rescue RuntimeError, SystemCallError => e
 end
 
 # The gh command-line tool as GitHubReleases calls it: the arguments of one
-# call in, [stdout, stderr, success] out. gh signs in with GH_TOKEN from the
-# environment, so the token never passes through here.
+# call in, [stdout, stderr, success] out. gh signs in by itself, with GH_TOKEN
+# from the environment on the runner and with its stored sign-in on a Mac, so no
+# token passes through here.
 def gh_cli
   lambda do |args|
     stdout, stderr, status = Open3.capture3("gh", *args)

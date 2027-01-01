@@ -263,8 +263,10 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
   # Unlike the dmg lane, a run leaves the DMG of an earlier one where it is until the new one is complete.
   def test_the_local_section_says_where_the_dmg_is_and_when_it_is_the_new_one
     assert_includes local_section, "build/InvoicesTracker-<version>-<build>.dmg"
-    assert_includes local_section, "`DMG: `"
     assert_match(/earlier DMG of the same name stays/, local_prose)
+    assert_match(/only when the run named it: in its `release-local: DMG: ` line, or in the message `the update feed \
+could not be made, the DMG is …`\./, local_prose)
+    refute_includes local_prose, "`DMG: `", "without the prefix a line of the build reads the same"
   end
 
   def test_the_local_section_says_that_failed_tests_run_once_more
@@ -285,6 +287,7 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
     assert_includes local_section, "GITHUB_REPOSITORY=Chlup/InvoicesTracker Scripts/ci/publish-release.sh build/feed"
     assert_match(/only if the release was a draft, or is gone/, publish_script_help)
     assert_match(/draft[^.]*tag[^.]*may be left/, local_prose)
+    assert_match(/publish or deploy again, delete a draft or a tag that the failed publish left/, local_prose)
     assert_includes local_section, "[When a deploy fails](#when-a-deploy-fails)"
   end
 

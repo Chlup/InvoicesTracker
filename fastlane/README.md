@@ -397,8 +397,8 @@ committed there stay as they are.
 The DMG is `build/InvoicesTracker-<version>-<build>.dmg` of your checkout.
 Unlike with the `dmg` lane, an earlier DMG of the same name stays there until
 the new one is complete. So take a DMG there for the new one only when the run
-named it: in its `DMG: ` line, or in the message that the update feed could not
-be made.
+named it: in its `release-local: DMG: ` line, or in the message
+`the update feed could not be made, the DMG is …`.
 
 The script's own lines start with `release-local: `. When everything is built,
 it names the commit, the version and build, and the DMG's path. It exits with 0
@@ -427,9 +427,9 @@ the release is still a draft, and then the tag if it still points at the built
 commit and no published release uses it.
 Where it cannot tell, or a delete fails, a draft or a tag may be left, and its
 output says which and where to look, as in
-[When a deploy fails](#when-a-deploy-fails). Before you publish again, delete a
-draft or a tag that this run left, because the next publish stops at it. A
-release that was published is never touched.
+[When a deploy fails](#when-a-deploy-fails). Before you publish or deploy again,
+delete a draft or a tag that the failed publish left: both stop at it. A release
+that was published is never touched.
 
 ### What differs from the workflow
 
