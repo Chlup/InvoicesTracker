@@ -1,0 +1,36 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require "open3"
+
+# The options of the lane release_dmg, checked by running the lane itself, which refuses them before it looks at
+# anything else. Its version and build are not the app's, so the preflight would stop a run that got past the options.
+class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
+  REPO_ROOT = File.expand_path("../..", __dir__)
+
+  # The made-up key the lane is given. It must not come out again.
+  KEY = "not-a-key-123"
+
+  # The locale fastlane needs, and no update check or usage report, so that fastlane asks nobody anything.
+  ENVIRONMENT = {
+    "LANG" => "en_US.UTF-8",
+    "LC_ALL" => "en_US.UTF-8",
+    "FASTLANE_SKIP_UPDATE_CHECK" => "1",
+    "FASTLANE_OPT_OUT_USAGE" => "1",
+    "SPARKLE_PRIVATE_KEY" => KEY
+  }.freeze
+
+  def test_the_lane_refuses_every_wrong_option_at_once_before_it_does_anything_else
+    output, status = Open3.capture2e(
+      ENVIRONMENT, "bundle", "exec", "fastlane", "release_dmg",
+      "version:1.0", "build:1", "deploy:perhaps", "skip_tests:maybe", chdir: REPO_ROOT
+    )
+    output = output.force_encoding(Encoding::UTF_8)
+
+    refute status.success?, output
+    assert_includes output, "deploy must be true or false"
+    assert_includes output, "skip_tests must be true or false"
+    refute_includes output, "Checking the working copy"
+    refute_includes output, KEY
+  end
+end

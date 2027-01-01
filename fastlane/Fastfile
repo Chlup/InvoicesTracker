@@ -25,6 +25,7 @@ require_relative "lib/invoices_tracker/preflight"
 require_relative "lib/invoices_tracker/ci_build"
 require_relative "lib/invoices_tracker/ci_keychain"
 require_relative "lib/invoices_tracker/deploy_preflight"
+require_relative "lib/invoices_tracker/failed_tests"
 require_relative "lib/invoices_tracker/github_releases"
 require_relative "lib/invoices_tracker/log_text"
 require_relative "lib/invoices_tracker/release_manifest"
@@ -75,34 +76,32 @@ lane :dmg do |options|
 
   # Nothing here contacts Apple, and every problem shows at once, before the
   # tests or the build start.
-  versions, identity, key_settings, working_copy =
-    preflight.values_at(:versions, :identity, :key_settings, :working_copy)
-  paths = announce_build(versions: versions, identity: identity, working_copy: working_copy)
-
-  # A DMG of the same name goes first, so that a run that fails from here on
-  # leaves none. The first run, and a run after the requirements changed,
-  # install dmgbuild from PyPI. That comes right after the preflight, so that a
-  # failure costs seconds and not the whole build.
-  clear_previous_build(paths)
-  dmgbuild = ensure_dmgbuild
-
-  if skip_tests
-    UI.important("Skipping the unit tests (skip_tests:true)")
-  else
+  checked = preflight
+  build_dmg_on_this_mac(checked, skip_tests: skip_tests) do |paths|
     unit_tests(paths, xcargs: "-skipMacroValidation")
   end
+end
 
-  api_key = register_app_and_profile(key_settings, paths)
-  archive_and_export(paths: paths, identity: identity, xcargs: local_archive_xcargs(key_settings))
+desc "The dmg lane for a release made from this Mac, run by a script in a temporary git worktree."
+desc "version: and build: are the typed numbers and must be the commit's. deploy:true also checks what a release " \
+     "needs, with the notes in RELEASE_CHANGELOG and the key in SPARKLE_PRIVATE_KEY. skip_tests:true skips the " \
+     "unit tests."
+desc "The tests leave out the timing suites and run the failed ones once more. Signs from the login keychain."
+lane :release_dmg do |options|
+  errors = []
+  flags = release_flags(options, errors)
+  UI.user_error!("release_dmg cannot run:\n#{bullet_list(errors)}") unless errors.empty?
 
-  # The preflight's look at the working copy was minutes ago, before the tests
-  # and the archive. A branch switch, a stash pop or an editor's autosave since
-  # then is compiled into the app, and the DMG would pass every check below
-  # while matching no commit. No DMG exists yet, so there is nothing to clean up.
-  ensure_working_copy_unchanged(since: working_copy)
-
-  notarized_dmg(paths: paths, identity: identity, api_key: api_key, dmgbuild: dmgbuild)
-  UI.success("DMG ready: #{paths[:final_dmg]} (#{working_copy.short_head})")
+  # The key leaves the environment before the lane starts any tool, so that no
+  # tool, build script or test inherits it; only a deploy's preflight uses it.
+  sparkle_key = ENV.delete("SPARKLE_PRIVATE_KEY")
+  release = { version: options[:version].to_s.strip, build: options[:build].to_s.strip, deploy: flags[:deploy] }
+  tools = REQUIRED_TOOLS + (release[:deploy] ? ["gh"] : [])
+  checked = preflight(tools: tools) do |versions:, missing_tools:, info_plist_file:|
+    ci_preflight_errors(release, versions: versions, gh_installed: !missing_tools.include?("gh"),
+                                 info_plist_file: info_plist_file, sparkle_key: sparkle_key)
+  end
+  build_dmg_on_this_mac(checked, skip_tests: flags[:skip_tests]) { |paths| unit_tests_with_a_second_run(paths) }
 end
 
 desc "CI only (CI=true, RUNNER_TEMP): the dmg lane on a GitHub-hosted runner, for the release workflow."
@@ -176,6 +175,42 @@ end
 
 # --- the steps of a release build --------------------------------------------
 
+# The build of a DMG on a Mac, after the preflight, whose result is `checked`:
+# the dmg lane and release_dmg differ only in their preflight and their tests.
+# The block runs the tests, with the paths of the build, unless `skip_tests`.
+# The archive signs from the login keychain, with the project's automatic
+# signing.
+def build_dmg_on_this_mac(checked, skip_tests:)
+  versions, identity, key_settings, working_copy =
+    checked.values_at(:versions, :identity, :key_settings, :working_copy)
+  paths = announce_build(versions: versions, identity: identity, working_copy: working_copy)
+
+  # A DMG of the same name goes first, so that a run that fails from here on
+  # leaves none. The first run, and a run after the requirements changed,
+  # install dmgbuild from PyPI. That comes right after the preflight, so that a
+  # failure costs seconds and not the whole build.
+  clear_previous_build(paths)
+  dmgbuild = ensure_dmgbuild
+
+  if skip_tests
+    UI.important("Skipping the unit tests (skip_tests:true)")
+  else
+    yield paths
+  end
+
+  api_key = register_app_and_profile(key_settings, paths)
+  archive_and_export(paths: paths, identity: identity, xcargs: local_archive_xcargs(key_settings))
+
+  # The preflight's look at the working copy was minutes ago, before the tests
+  # and the archive. A branch switch, a stash pop or an editor's autosave since
+  # then is compiled into the app, and the DMG would pass every check below
+  # while matching no commit. No DMG exists yet, so there is nothing to clean up.
+  ensure_working_copy_unchanged(since: working_copy)
+
+  notarized_dmg(paths: paths, identity: identity, api_key: api_key, dmgbuild: dmgbuild)
+  UI.success("DMG ready: #{paths[:final_dmg]} (#{working_copy.short_head})")
+end
+
 # The paths of the build of `versions`, after the lane has said what it is
 # about to build: the commit, the version and build, the signing identity and
 # where the DMG will be.
@@ -203,8 +238,10 @@ end
 
 # Runs the unit tests in the tests' own DerivedData folder, with `xcargs` (one
 # string, split like a shell command line) and, when given, `skip_testing`, the
-# tests to leave out as `<target>/<suite>`.
-def unit_tests(paths, xcargs:, skip_testing: nil)
+# tests to leave out as `<target>/<suite>`, `only_testing`, the only tests to
+# run, named the same way, and `result_bundle_path`, where the result bundle
+# goes, which must not exist yet.
+def unit_tests(paths, xcargs:, skip_testing: nil, only_testing: nil, result_bundle_path: nil)
   options = {
     project: paths[:project],
     scheme: InvoicesTracker::Release::SCHEME,
@@ -218,7 +255,48 @@ def unit_tests(paths, xcargs:, skip_testing: nil)
     output_types: "junit"
   }
   options[:skip_testing] = skip_testing if skip_testing
+  options[:only_testing] = only_testing if only_testing
+  options[:result_bundle_path] = result_bundle_path if result_bundle_path
   run_tests(**options)
+end
+
+# The tests of release_dmg, without the timing suites, as on CI: they fail by
+# how busy the Mac is. When tests fail, those alone run once more, and the
+# release goes on if all of them pass then; FailedTests says what a second run
+# may settle. Only failed tests are run again, never a build that failed.
+def unit_tests_with_a_second_run(paths)
+  bundle = File.join(paths[:work_dir], "tests.xcresult")
+  UI.message("Leaving out the timing suites: #{InvoicesTracker::CiBuild::SKIPPED_TEST_SUITES.join(', ')}")
+  begin
+    unit_tests(paths, xcargs: "-skipMacroValidation", skip_testing: InvoicesTracker::CiBuild.skip_testing,
+                      result_bundle_path: bundle)
+  rescue FastlaneCore::Interface::FastlaneTestFailure
+    run_failed_tests_again(paths, bundle: bundle)
+  end
+end
+
+# Runs the tests that failed in the run with the result bundle `bundle` once
+# more, and stops the lane unless all of them pass then.
+def run_failed_tests_again(paths, bundle:)
+  begin
+    tests = InvoicesTracker::FailedTests.to_run_again(test_summary(bundle))
+  rescue ArgumentError => e
+    UI.user_error!("The tests failed and are not run again: #{e.message}")
+  end
+
+  second_bundle = File.join(paths[:work_dir], "tests-second-run.xcresult")
+  UI.important("Running the failed tests once more:\n#{bullet_list(tests)}")
+  unit_tests(paths, xcargs: "-skipMacroValidation", only_testing: tests, result_bundle_path: second_bundle)
+  problem = InvoicesTracker::FailedTests.second_run_problem(test_summary(second_bundle), tests)
+  UI.user_error!("The second run does not settle the failed tests: #{problem}") if problem
+
+  names = InvoicesTracker::LogText.line(tests.join(", "))
+  UI.important("Tests that needed a second run: #{names}")
+end
+
+# The summary of the test run with the result bundle `bundle`, as JSON.
+def test_summary(bundle)
+  run_argv(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle])
 end
 
 # Loads the App Store Connect API key and makes sure the App ID and the
@@ -603,6 +681,19 @@ rescue Exception
   raise
 end
 
+# --- the options of a release lane -------------------------------------------
+
+# The `deploy` and `skip_tests` of a lane's options, each true or false, as
+# CiBuild.flag reads them. An option that is neither is left out, and its reason
+# goes to `errors`, so that a lane can report every reason at once.
+def release_flags(options, errors)
+  %i[deploy skip_tests].each_with_object({}) do |name, flags|
+    flags[name] = InvoicesTracker::CiBuild.flag(options[name], name: name)
+  rescue ArgumentError => e
+    errors << e.message
+  end
+end
+
 # --- CI: the run and the temporary keychain ----------------------------------
 
 # The options of a CI run, once the lane knows it may run here. It refuses to
@@ -612,12 +703,7 @@ end
 # folder.
 def ci_options(options)
   errors = InvoicesTracker::CiBuild.environment_errors(ENV)
-  flags = {}
-  %i[deploy skip_tests].each do |name|
-    flags[name] = InvoicesTracker::CiBuild.flag(options[name], name: name)
-  rescue ArgumentError => e
-    errors << e.message
-  end
+  flags = release_flags(options, errors)
   UI.user_error!("ci_dmg cannot run here:\n#{bullet_list(errors)}") unless errors.empty?
 
   runner_temp = File.expand_path(ENV.fetch("RUNNER_TEMP"))
@@ -741,11 +827,12 @@ def build_on_ci(ci, keychain:, sparkle_key:)
   UI.success("DMG ready: #{paths[:final_dmg]} (#{working_copy.short_head})")
 end
 
-# The CI lane's own problems, which follow those of the dmg lane. The typed
-# numbers must be the branch's; when the branch's could not be read, only their
-# format is checked. A deploy must also have what a release needs, with the
-# app's update settings read from the file INFOPLIST_FILE names, relative to
-# the repository root.
+# The problems that ci_dmg and release_dmg look for themselves, which follow
+# those of the dmg lane. `ci` holds the typed `version` and `build` and the
+# `deploy` flag. The typed numbers must be the branch's; when the branch's could
+# not be read, only their format is checked. A deploy must also have what a
+# release needs, with the app's update settings read from the file
+# INFOPLIST_FILE names, relative to the repository root.
 def ci_preflight_errors(ci, versions:, gh_installed:, info_plist_file:, sparkle_key:)
   version = ci[:version]
   build = ci[:build]
