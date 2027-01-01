@@ -18,6 +18,10 @@ module InvoicesTracker
     # The remote `origin` could not be asked or fetched from.
     RemoteError = Class.new(StandardError)
 
+    # The fetch from `origin` failed, which git also does when a
+    # remote-tracking ref of a deleted branch is in the way of a new one.
+    FetchError = Class.new(RemoteError)
+
     # git failed at something that asks nobody, or could not be run at all.
     GitError = Class.new(StandardError)
 
@@ -139,7 +143,7 @@ module InvoicesTracker
     # remote is set up to fetch.
     def fetch(*refspecs)
       _output, status = git(*FETCH, "origin", *refspecs)
-      raise RemoteError, "git fetch origin failed" unless status.success?
+      raise FetchError, "git fetch origin failed" unless status.success?
     end
 
     # What git printed for `args`, which must succeed.

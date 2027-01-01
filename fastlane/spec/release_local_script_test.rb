@@ -374,6 +374,34 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     end
   end
 
+  # The ref that the clone still has of a deleted branch `topic` keeps git from writing the one of `topic/new`.
+  def test_a_ref_of_a_deleted_branch_in_the_way_is_answered_with_how_to_prune_it
+    advised = "GitHub could not be asked — git fetch origin failed; run git remote prune origin, as the ref of a " \
+              "deleted branch may be in the way, or check the network and git's access to origin"
+
+    with_checkout do |checkout|
+      push_branch(checkout, "topic", 1)
+      git(checkout.path, "fetch", "--quiet", "origin")
+      [checkout.origin, checkout.seed].each { |folder| git(folder, "branch", "--quiet", "-D", "topic") }
+      push_branch(checkout, "topic/new", 2)
+
+      answer, _stderr, status = check(checkout, *NUMBERS, "--branch", "topic/new")
+
+      assert_equal 1, status.exitstatus
+      assert_equal [advised], answer["problems"]
+      stdout, _stderr, _status = release_local(checkout, "suggest-branches")
+      assert_equal [[], advised], JSON.parse(stdout).values_at("branches", "note")
+      release = release(checkout, *NUMBERS, "--branch", "topic/new")
+      assert_includes release.own_lines, "  • #{advised}"
+      assert_includes git(checkout.path, "branch", "--remotes"), "origin/topic", "the script never prunes"
+
+      git(checkout.path, "remote", "prune", "origin")
+      answer, _stderr, status = check(checkout, *NUMBERS, "--branch", "topic/new")
+
+      assert_equal [0, []], [status.exitstatus, answer["problems"]]
+    end
+  end
+
   def test_a_worktree_finds_the_key_files_of_the_main_checkout
     with_checkout do |checkout|
       worktree = File.join(checkout.root, "work tree")

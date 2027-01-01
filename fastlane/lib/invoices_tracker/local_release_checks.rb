@@ -41,6 +41,15 @@ module InvoicesTracker
     # The problem of a Mac without gh.
     NO_GH = "gh is not installed — brew install gh"
 
+    # What to look at when git gets no answer from origin.
+    CHECK_ORIGIN = "check the network and git's access to origin"
+
+    # The same, when the fetch fails: origin has mostly just answered then, and a
+    # ref that is left here of a deleted branch is the usual reason, as one of
+    # `topic` is for a branch `topic/new`.
+    PRUNE_OR_CHECK_ORIGIN =
+      "run git remote prune origin, as the ref of a deleted branch may be in the way, or #{CHECK_ORIGIN}"
+
     # The problem of an account that cannot publish a release.
     MAY_NOT_WRITE = "gh is signed in to an account that may not write to #{Release::REPOSITORY}"
 
@@ -87,8 +96,10 @@ module InvoicesTracker
     # checkout itself is no question to GitHub, and is not caught here.
     def asking_github(problems)
       yield
+    rescue LocalReleaseRepository::FetchError => e
+      not_asked(problems, e, PRUNE_OR_CHECK_ORIGIN)
     rescue LocalReleaseRepository::RemoteError => e
-      not_asked(problems, e, "check the network and git's access to origin")
+      not_asked(problems, e, CHECK_ORIGIN)
     rescue RuntimeError, SystemCallError => e
       not_asked(problems, e, "sign in with gh auth login")
     end

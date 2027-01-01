@@ -215,6 +215,16 @@ class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
                   "check the network and git's access to origin"], result.problems
   end
 
+  # After ls-remote has answered, the network and the access are fine as a rule.
+  def test_a_fetch_that_fails_names_the_pruning_of_deleted_branches_too
+    refused = InvoicesTracker::LocalReleaseRepository::FetchError.new("git fetch origin failed")
+    result = gather(repository: repository(branches: { "topic" => refused }))
+
+    assert_equal ["GitHub could not be asked — git fetch origin failed; " \
+                  "run git remote prune origin, as the ref of a deleted branch may be in the way, " \
+                  "or check the network and git's access to origin"], result.problems
+  end
+
   def test_a_build_the_latest_release_outruns_and_a_changed_workflow_file_stop_a_deploy
     feed = APPCAST.sub("<sparkle:version>10</sparkle:version>", "<sparkle:version>30</sparkle:version>")
     refute_equal APPCAST, feed
