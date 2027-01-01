@@ -1,24 +1,27 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "open3"
 require "pty"
 require "rbconfig"
 require "shellwords"
 require "tmpdir"
 require "invoices_tracker/supervised_command"
+require "process_helper"
 
 # Runs real processes. What a stop does is seen from outside: a second Ruby runs the command, and the test sends that
 # Ruby the signal.
 class InvoicesTrackerSupervisedCommandTest < Minitest::Test
+  include InvoicesTrackerProcessHelper
+
   SupervisedCommand = InvoicesTracker::SupervisedCommand
   LIB = File.expand_path("../lib", __dir__)
   RUBY = [RbConfig.ruby, "--disable-gems"].freeze
 
-  # How long a test waits for something that should happen at once.
-  TIME_LIMIT = 10
-
-  # Runs the command it is given, which a stop gives half a second, and says how that ended.
+  # Runs the command it is given, which a stop gives half a second, and says how that ended. With BESIDE it first starts
+  # a job of its own, as a release starts caffeinate.
   RUNNER = <<~'RUBY'
+    spawn(*ENV["BESIDE"].split, pgroup: true) if ENV["BESIDE"]
     begin
       status = InvoicesTracker::SupervisedCommand.run(ARGV, patience: 0.5)
       puts "ended with #{status.exitstatus}"
@@ -55,6 +58,52 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     %w[HUP INT TERM].each { |name| trap(name, "IGNORE") }
     File.write("#{ARGV.first}.new", $$.to_s)
     File.rename("#{ARGV.first}.new", ARGV.first)
+    sleep
+  RUBY
+
+  # A command with the shape of fastlane with its xcodebuild: a builder on a pseudo terminal, so in another session,
+  # which keeps starting jobs in groups of their own, and which the end of the terminal ends. The command itself needs a
+  # moment to end, and jobs start until then. JOB is the command line of a job.
+  BUILDER = <<~'RUBY'
+    require "pty"
+    PTY.spawn(RbConfig.ruby, "--disable-gems", "-e", <<~'JOBS')
+      loop do
+        spawn(*ENV.fetch("JOB").split, pgroup: true)
+        sleep 0.03
+      end
+    JOBS
+    trap("TERM") do
+      sleep 0.3
+      exit!(0)
+    end
+    File.write(ARGV.first, $$.to_s)
+    sleep
+  RUBY
+
+  # A command that starts a job in a group of its own only when TERM comes, and ends at once.
+  LATE_JOB = <<~'RUBY'
+    trap("TERM") do
+      spawn(*ENV.fetch("JOB").split, pgroup: true)
+      exit!(0)
+    end
+    File.write(ARGV.first, $$.to_s)
+    sleep
+  RUBY
+
+  # A command that starts a helper in a session of its own only when TERM comes. The helper starts a job in a group of
+  # its own and ends before the command does.
+  LATE_SESSION = <<~'RUBY'
+    trap("TERM") do
+      fork do
+        Process.setsid
+        spawn(*ENV.fetch("JOB").split, pgroup: true)
+        sleep 0.25
+        exit!(0)
+      end
+      sleep 0.35
+      exit!(0)
+    end
+    File.write(ARGV.first, $$.to_s)
     sleep
   RUBY
 
@@ -135,6 +184,35 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     end
   end
 
+  def test_jobs_that_a_builder_in_another_session_starts_after_the_signal_are_ended
+    assert_no_job_survives(BUILDER)
+  end
+
+  def test_a_job_that_starts_when_the_command_ends_is_ended
+    assert_no_job_survives(LATE_JOB)
+  end
+
+  def test_a_job_of_a_session_that_begins_after_the_signal_is_ended
+    assert_no_job_survives(LATE_SESSION)
+  end
+
+  # One in another session of the test, and one that the Ruby which runs the command started itself.
+  def test_a_process_that_the_command_did_not_start_is_left_alone
+    job = unique_job
+    elsewhere = unique_job
+    beside = unique_job
+    pid = spawn(*RUBY, "-e", "Process.setsid; exec(*ARGV)", "--", *elsewhere.split)
+    Process.detach(pid)
+    assert wait_until { running_jobs(elsewhere).any? }
+
+    stop_a_command(BUILDER, env: { "JOB" => job, "BESIDE" => beside }) do |output, _pids|
+      assert_equal "stopped by TERM, 143\n", output
+      assert_equal [0, 1, 1], [job, elsewhere, beside].map { |command| running_jobs(command).size }
+    end
+  ensure
+    [job, elsewhere, beside].each { |command| running_jobs(command).each { |process| kill(process) } }
+  end
+
   # In a process group of its own only, a tool that changes the settings of the terminal is stopped for good.
   def test_a_command_that_changes_the_terminal_settings_finishes
     Dir.mktmpdir do |dir|
@@ -165,12 +243,12 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
   end
 
   # Has the Ruby program `program` run as a command, sends TERM to the Ruby that runs it once the program has written
-  # its process IDs, and yields the whole output and those IDs.
-  def stop_a_command(program)
+  # its process IDs, and yields the whole output and those IDs. `env` is for both.
+  def stop_a_command(program, env: {})
     Dir.mktmpdir do |dir|
       pid_file = File.join(dir, "pids")
       log = File.join(dir, "log")
-      pid = spawn(*runner(*RUBY, "-e", program, "--", pid_file), out: log, err: log)
+      pid = spawn(env, *runner(*RUBY, "-e", program, "--", pid_file), out: log, err: log)
       waiter = Process.detach(pid)
       assert wait_until { File.exist?(pid_file) }, "the command did not start: #{File.read(log)}"
       pids = File.read(pid_file).split.map(&:to_i)
@@ -184,29 +262,27 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     end
   end
 
-  def wait_until
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIME_LIMIT
-    until (found = yield)
-      return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-
-      sleep 0.02
+  # That no job of `program`, which starts some after the signal, runs once the command was stopped.
+  def assert_no_job_survives(program)
+    job = unique_job
+    stop_a_command(program, env: { "JOB" => job }) do |output, _pids|
+      assert_equal "stopped by TERM, 143\n", output
+      assert_empty running_jobs(job)
     end
-    found
+  ensure
+    running_jobs(job).each { |pid| kill(pid) }
   end
 
-  def running?(pid)
-    Process.kill(0, pid)
-    true
-  rescue Errno::ESRCH
-    false
+  # The command line of a job that nothing else on this Mac has, so that it can be found by it. It ends by itself.
+  def unique_job
+    "/bin/sleep 20.#{Random.rand(10**9..10**10)}"
   end
 
-  # Kills one process that the test started. 0 and 1 are never one: 0 stands for the group of the test itself.
-  def kill(pid)
-    return unless pid > 1
-
-    Process.kill("KILL", pid)
-  rescue Errno::ESRCH, Errno::EPERM
-    nil
+  # The process IDs of the jobs with the command line `job`.
+  def running_jobs(job)
+    lines = Open3.capture2("/bin/ps", "-axo", "pid=,stat=,command=").first.lines(chomp: true)
+    lines.map { |line| line.split(" ", 3) }
+         .select { |_pid, state, command| command == job && !state.start_with?("Z") }
+         .map { |pid, _state, _command| pid.to_i }
   end
 end

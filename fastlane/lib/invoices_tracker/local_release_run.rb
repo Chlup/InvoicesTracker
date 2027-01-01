@@ -75,20 +75,27 @@ module InvoicesTracker
     def call
       make
     rescue SupervisedCommand::Stopped => e
-      say "#{e.message}#{', nothing was published' if @request.deploy}"
-      e.exit_status
+      stopped(e)
     rescue Failure, LocalReleaseRepository::GitError, SystemCallError => e
       say e.message
-      1
+      # A signal may have come after the failure, while the copy was removed.
+      @stops.signal ? stopped(SupervisedCommand::Stopped.new(@stops.signal)) : 1
     end
 
     private
+
+    # Says that a signal stopped the run, and gives the status for that.
+    def stopped(stop)
+      say "#{stop.message}#{', nothing was published' if @request.deploy}"
+      stop.exit_status
+    end
 
     # The steps of a release, in their order.
     def make
       take_lock
       keep_awake
-      commit = checked_commit
+      checked = check
+      commit = checked.commit
       sparkle_key = read_sparkle_key if @request.deploy
       in_a_copy_of(commit) do
         link_key_files
@@ -101,7 +108,7 @@ module InvoicesTracker
       say "commit: #{commit}"
       say "release: #{release_name}"
       say "DMG: #{dmg_in(root)}"
-      @request.deploy ? publish : 0
+      @request.deploy ? publish(checked.main) : 0
     end
 
     # Takes the lock that all worktrees of the repository share. The kernel
@@ -124,11 +131,11 @@ module InvoicesTracker
       )
     end
 
-    # The commit to build, once all the checks have passed.
-    def checked_commit
+    # The LocalReleaseChecks::Result, once all the checks have passed.
+    def check
       step "checking #{release_name} of #{@request.branch}"
       result = LocalReleaseChecks.gather(@request, repository: @repository, gh: @gh)
-      return result.commit if result.problems.empty?
+      return result if result.problems.empty?
 
       say "the release cannot be made:"
       result.problems.each { |problem| say "  • #{problem}" }
@@ -232,10 +239,20 @@ module InvoicesTracker
     end
 
     # Turns this process into the publish script, which so gets the signals
-    # itself, and keeps the lock open in it.
-    def publish
-      say "If only the publishing fails, repeat it with: " \
-          "GITHUB_REPOSITORY=#{Release::REPOSITORY} #{PUBLISH_SCRIPT} #{FEED}"
+    # itself, and keeps the lock open in it. The script is the checkout's, where
+    # the person may have gone on working or have switched branches during the
+    # build: it does not run unless the release scripts are still those of
+    # `main`, the commit that the checks compared them with.
+    def publish(main)
+      step "comparing the release scripts of the checkout with those of main once more"
+      again = "GITHUB_REPOSITORY=#{Release::REPOSITORY} #{PUBLISH_SCRIPT} #{FEED}"
+      if @repository.scripts_differ_from?(main)
+        say "the release scripts of the checkout changed during the build, nothing was published"
+        say "once they are those of main again, publish it with: #{again}"
+        return 1
+      end
+
+      say "If only the publishing fails, repeat it with: #{again}"
       say "publishing #{release_name}"
       @stops.release!
       script = path(PUBLISH_SCRIPT)

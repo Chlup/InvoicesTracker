@@ -23,7 +23,10 @@ module InvoicesTracker
     # - `commit`: the head of the branch on GitHub, nil when it could not be
     #   had.
     # - `subject`: the subject of that commit.
-    Result = Struct.new(:problems, :commit, :subject, keyword_init: true)
+    # - `main`: the head of main on GitHub, which the release scripts of this
+    #   checkout were compared with. Nil without a deploy, and when it could not
+    #   be had.
+    Result = Struct.new(:problems, :commit, :subject, :main, keyword_init: true)
 
     # The workflow file of the release on GitHub, of which no run may be going
     # while a Mac deploys.
@@ -49,7 +52,8 @@ module InvoicesTracker
 
     # The Result for `request`. The problems are those of the formats, the key
     # folder, the branch and its numbers, and, for a deploy only, those of a
-    # deploy, in that order. Only a deploy asks gh anything.
+    # deploy and of the release scripts of this checkout, which must be those of
+    # main, in that order. Only a deploy asks gh anything.
     def gather(request, repository:, gh:)
       problems = LocalReleaseRequest.format_errors(request)
       problems << NO_KEY_FILE unless repository.key_folder
@@ -57,8 +61,12 @@ module InvoicesTracker
                  head_of(request.branch, repository: repository, problems: problems)
                end
       problems.concat(branch_problems(request, commit, repository)) if commit
-      problems.concat(deploy_problems(request, commit, repository, gh)) if request.deploy
-      Result.new(problems: problems.uniq, commit: commit, subject: commit && repository.subject_of(commit))
+      if request.deploy
+        problems.concat(deploy_problems(request, commit, gh))
+        main = head_of("main", repository: repository, problems: problems)
+        problems << STALE_SCRIPTS if main && repository.scripts_differ_from?(main)
+      end
+      Result.new(problems: problems.uniq, commit: commit, subject: commit && repository.subject_of(commit), main: main)
     end
 
     # The commit at the head of `branch` on GitHub. Nil when GitHub has no such
@@ -152,10 +160,10 @@ module InvoicesTracker
     end
     private_class_method :branch_problems
 
-    # The problems of a deploy: gh, those of DeployPreflight.release_errors, the
-    # account, the runs of the release workflow that are not over, and the
-    # release scripts of this checkout, which must be those of main.
-    def deploy_problems(request, commit, repository, gh)
+    # The problems of a deploy apart from the release scripts: gh, those of
+    # DeployPreflight.release_errors, the account, and the runs of the release
+    # workflow that are not over.
+    def deploy_problems(request, commit, gh)
       problems = gh ? [] : [NO_GH]
       facts = deploy_facts(
         version: request.version, build: request.build, changelog: request.changelog, commit: commit, gh: gh,
@@ -163,9 +171,6 @@ module InvoicesTracker
       )
       problems.concat(DeployPreflight.release_errors(facts))
       add_github_account_problems(gh, problems) if gh
-
-      main = head_of("main", repository: repository, problems: problems)
-      problems << STALE_SCRIPTS if main && repository.scripts_differ_from?(main)
       problems
     end
     private_class_method :deploy_problems

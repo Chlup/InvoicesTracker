@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "open3"
+require_relative "process_family"
 
 module InvoicesTracker
   # Runs a command so that stopping this process stops the command as well, with
@@ -21,23 +21,6 @@ module InvoicesTracker
 
     # How often in seconds a wait looks whether a signal came.
     INTERVAL = 0.05
-
-    # How `ps` is asked for every process, and what ProcessEntry holds of each.
-    LIST_PROCESSES = ["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart="].freeze
-
-    # One process: its ID, that of its parent and of its group, its state, and
-    # when it started, which tells it from a later one with the same ID.
-    ProcessEntry = Struct.new(:pid, :parent, :group, :state, :start, keyword_init: true) do
-      # Whether the process has ended and only waits for its parent to ask.
-      def zombie?
-        state.start_with?("Z")
-      end
-
-      # What stays the same for as long as the process runs.
-      def identity
-        [pid, start]
-      end
-    end
 
     # A signal asked this process to stop.
     class Stopped < StandardError
@@ -199,61 +182,25 @@ module InvoicesTracker
     private_class_method :feed
 
     # Ends the command `pid`, whose thread is `command`, and everything that it
-    # started. Its processes are noted before the signal goes out: some may be
-    # in other sessions, as the xcodebuild of fastlane is, and nothing leads to
-    # them any more once their parent is gone.
+    # started, also what starts after the signal. Some of it may be in other
+    # sessions, as the xcodebuild of fastlane is, and nothing leads to those any
+    # more once their parent is gone. So the family is looked up before the
+    # signal goes out, and again and again until the command has ended.
     def end_all(pid, command, signal, patience)
-      noted = family(pid, [])
+      family = ProcessFamily.new(pid)
+      family.running
       deliver(signal, -pid)
-      command.join(patience)
+      deadline = now + patience
+      family.running until command.join(INTERVAL) || now > deadline
 
       deadline = now + KILL_PATIENCE
-      until (left = family(pid, noted)).empty? || now > deadline
-        noted |= left
+      until (left = family.running).empty? || now > deadline
         left.each { |process| deliver("KILL", process.pid) }
         sleep INTERVAL
       end
       command.join(KILL_PATIENCE)
     end
     private_class_method :end_all
-
-    # The processes that still run of the command `pid`: itself and its group,
-    # those of `noted`, and all descendants of these.
-    def family(pid, noted)
-      running = processes.reject(&:zombie?)
-      known = noted.map(&:identity)
-      found = running.select { |process| process.group == pid || known.include?(process.identity) }
-      descendants(found, running.group_by(&:parent))
-    end
-    private_class_method :family
-
-    # `processes` with all their descendants, each once. `children` has the
-    # processes of every parent.
-    def descendants(processes, children)
-      found = processes.to_h { |process| [process.pid, process] }
-      waiting = processes.dup
-      until waiting.empty?
-        children.fetch(waiting.shift.pid, []).each do |child|
-          next if found.key?(child.pid)
-
-          found[child.pid] = child
-          waiting << child
-        end
-      end
-      found.values
-    end
-    private_class_method :descendants
-
-    # Every process of the Mac as a ProcessEntry. `ps` runs in a group of its
-    # own, so that a second Ctrl-C does not cut the list short.
-    def processes
-      output, = Open3.capture2(*LIST_PROCESSES, pgroup: true)
-      output.lines(chomp: true).map do |line|
-        pid, parent, group, state, start = line.split(" ", 5)
-        ProcessEntry.new(pid: pid.to_i, parent: parent.to_i, group: group.to_i, state: state, start: start)
-      end
-    end
-    private_class_method :processes
 
     # Sends `signal` to the process `pid`, or to the group `-pid`, unless it is
     # gone. macOS answers that it may not when only zombies are left of a group.

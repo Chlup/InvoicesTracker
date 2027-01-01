@@ -116,6 +116,11 @@ class InvoicesTrackerLocalReleaseChecksTest < Minitest::Test
     assert_empty gh_calls
   end
 
+  def test_a_deploy_names_the_commit_of_main_that_its_scripts_were_compared_with
+    assert_equal MAIN, gather("--deploy", typed: { "--changelog" => "Fixes" }).main
+    assert_nil gather.main
+  end
+
   def test_every_problem_is_listed_in_the_order_of_the_checks
     answers = {
       TAG_CALL => printed(ref: "refs/tags/v1.18.0-22"),
