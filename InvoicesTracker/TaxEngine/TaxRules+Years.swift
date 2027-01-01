@@ -25,8 +25,10 @@ import Foundation
 // - Health insurance (healthMinimumMonthlyBase, childCareHealthExemption): zákon č. 592/1992 Sb., § 3a. The minimum
 //   base is half of the average wage, and it does not apply to a month in which, for the whole month, the person was
 //   in one of the situations that exempt it (§ 3a odst. 3 and 4). Caring for a child under 7 is one of them in every
-//   year. From 2026 it is so because the state pays the insurance of the person who cares for the child, also when
-//   self-employed (§ 7 odst. 1 písm. k) and odst. 2 zákona č. 48/1997 Sb., as amended by zákon č. 289/2025 Sb.).
+//   year. Until 2025 the care had to be full-day, and it could also be of two children under 15 (§ 3 odst. 8 písm. c),
+//   which zákon č. 289/2025 Sb. repealed). From 2026 the exemption holds because the state pays the insurance of the
+//   person who cares for the child, also when self-employed (§ 7 odst. 1 písm. k) and odst. 2 zákona č. 48/1997 Sb.,
+//   as amended by the same act).
 // - Rates, flat-rate expense caps and the gift minimums are the same in every year, so they are constants of
 //   `TaxRules` with their sources: § 16 odst. 1, § 7 odst. 7 and § 15 odst. 1 zákona č. 586/1992 Sb., § 7 zákona
 //   č. 589/1992 Sb. and § 2 odst. 1 zákona č. 592/1992 Sb. (the health insurance rate).
@@ -212,9 +214,9 @@ nonisolated extension TaxRules {
     /// coefficient for 2026 too, with sdělení MPSV č. 356/2025 Sb., as for 2025. The main-activity social minimum of
     /// 17 139 Kč a month is the one of zákon č. 90/2026 Sb., Čl. II bod 5, which applies it to the whole 2026 annual
     /// overview. Caring for a child under 7 still makes a month without the health minimum, but under new conditions:
-    /// for one person only, from the day given in the notice to the insurer, and no longer full-day (§ 7 odst. 1
-    /// písm. k) and odst. 2 zákona č. 48/1997 Sb., as amended by zákon č. 289/2025 Sb., with § 3a odst. 3 písm. c)
-    /// zákona č. 592/1992 Sb.).
+    /// only from the day given in the notice to the insurer, no longer full-day, and no longer for two children under
+    /// 15 (§ 7 odst. 1 písm. k) and odst. 2 zákona č. 48/1997 Sb., as amended by zákon č. 289/2025 Sb., with § 3a
+    /// odst. 3 písm. c) zákona č. 592/1992 Sb.).
     private static let rules2026 = TaxRules(
         year: 2026,
         averageWage: 48_967,

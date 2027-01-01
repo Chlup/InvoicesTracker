@@ -130,17 +130,10 @@ private struct ActivityCard: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Měsíce bez minima zdravotního pojištění")
-                Text(
-                    """
-                    Minimum se nepočítá za měsíc, kdy jste po celý měsíc byli i zaměstnaní s pojistným aspoň z \
-                    minimální mzdy, studovali, pobírali důchod, byli na rodičovské, osobně pečovali o dítě do 7 let \
-                    (jen jeden z rodičů, po oznámení pojišťovně), měli průkaz ZTP/P a podobně (§ 3a zákona \
-                    592/1992). Vedlejší činnost pro sociální pojištění se nastavuje v Zálohách.
-                    """
-                )
-                .font(Typography.callout)
-                .foregroundStyle(Palette.text3)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: model.healthExemptionText)
+                    .font(Typography.callout)
+                    .foregroundStyle(Palette.text3)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let hint = model.secondaryHint {
                     Note(.info, icon: .none, text: hint) {
                         markButton
