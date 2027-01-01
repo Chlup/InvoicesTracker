@@ -40,8 +40,11 @@ module InvoicesTracker
     # The folder of the checkout that the release is started in.
     attr_reader :root
 
-    def initialize(root)
+    # `capture` runs git and plutil, and takes and gives what Open3.capture3
+    # does.
+    def initialize(root, capture: Open3.method(:capture3))
       @root = root
+      @capture = capture
     end
 
     # The commit at the head of the branch `name` on GitHub, fetched into its
@@ -82,7 +85,7 @@ module InvoicesTracker
       text = file_at(sha, path)
       raise ArgumentError, "there is no #{path}" unless text
 
-      json, _stderr, status = Open3.capture3("plutil", "-convert", "json", "-o", "-", "--", "-", stdin_data: text)
+      json, _stderr, status = @capture.call("plutil", "-convert", "json", "-o", "-", "--", "-", stdin_data: text)
       raise ArgumentError, "plutil cannot read #{path}" unless status.success?
 
       ProjectNumbers.read(JSON.parse(utf8(json)))
@@ -150,7 +153,7 @@ module InvoicesTracker
     # Runs git in the checkout and gives what it printed on stdout, as UTF-8
     # text, and its status.
     def git(*args)
-      stdout, _stderr, status = Open3.capture3("git", "-C", root, *args)
+      stdout, _stderr, status = @capture.call("git", "-C", root, *args)
       [utf8(stdout), status]
     rescue SystemCallError => e
       raise GitError, "git could not be run — #{e.message}"

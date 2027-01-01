@@ -7,34 +7,42 @@ require_relative "deploy_preflight"
 require_relative "local_release_checks"
 require_relative "local_release_repository"
 require_relative "local_release_request"
+require_relative "local_release_run"
 require_relative "log_text"
 require_relative "release_naming"
 require_relative "release_notes"
+require_relative "supervised_command"
 
 module InvoicesTracker
-  # The program behind Scripts/release-local.sh. What is for a program goes to
-  # standard output as one line of JSON, which is all that `check` and the
-  # suggestions print; what is for a person goes to standard error. It needs
-  # only Ruby's standard library, so it runs before any gem is installed.
+  # The program behind Scripts/release-local.sh. `check` and the suggestions
+  # print one line of JSON to standard output and nothing else there; why they
+  # fail goes to standard error. A release prints its own lines and those of its
+  # tools. It needs only Ruby's standard library, so it runs before any gem is
+  # installed.
   module LocalReleaseCommand
     # The checkout this program is part of.
     ROOT = File.expand_path("../../..", __dir__)
+
+    # What only the lanes of a release get, and from the release itself: one
+    # that the shell exports reaches no tool.
+    LANE_VARIABLES = %w[SPARKLE_PRIVATE_KEY RELEASE_CHANGELOG].freeze
 
     module_function
 
     # Does what the command line `argv` asks for and gives the status to exit
     # with: 0 when it is done, 1 when the release cannot be made or git fails in
-    # the checkout, and 2 for a command line that cannot be read.
+    # the checkout, and 2 for a command line that cannot be read. A release that
+    # a signal stops gives 128 and the number of the signal.
     def main(argv)
       request = LocalReleaseRequest.parse(argv)
       return help if request.command == :help
+      return release(request) if request.command == :release
 
       repository = LocalReleaseRepository.new(ROOT)
       case request.command
       when :check then check(request, repository)
       when :suggest_branches then answer(suggested_branches(repository))
       when :suggest_numbers then answer(suggested_numbers(request.branch, repository))
-      else release(request, repository)
       end
     rescue LocalReleaseRequest::UsageError => e
       $stderr.puts e.message, "", LocalReleaseRequest::USAGE
@@ -58,13 +66,23 @@ module InvoicesTracker
     end
     private_class_method :answer
 
-    # The release itself, which cannot be run yet: it says what stands in its
-    # way and fails.
-    def release(request, repository)
-      result = LocalReleaseChecks.gather(request, repository: repository, gh: gh_cli)
-      result.problems.each { |problem| $stderr.puts "  • #{LogText.line(problem)}" }
-      $stderr.puts "a release from this Mac is not available yet"
-      1
+    # The release itself. Its tools do not get the Bundler environment that this
+    # program may have been started with, as the copy has a bundle of its own,
+    # and a signal that stops the release stops them, git and gh included.
+    def release(request)
+      # Loaded here, as nothing else needs it. Its own variables, and what the
+      # shell exported, are out of the environment only inside the block.
+      require "bundler"
+      Bundler.with_unbundled_env do
+        LANE_VARIABLES.each { |name| ENV.delete(name) }
+        SupervisedCommand::Stops.watch do |stops|
+          capture = lambda do |*argv, stdin_data: ""|
+            SupervisedCommand.capture(argv, input: stdin_data, stops: stops)
+          end
+          repository = LocalReleaseRepository.new(ROOT, capture: capture)
+          LocalReleaseRun.new(request, repository: repository, gh: gh_cli(capture), stops: stops).call
+        end
+      end
     end
     private_class_method :release
 
@@ -127,13 +145,14 @@ module InvoicesTracker
 
     # The gh command-line tool as GitHubReleases calls it: the arguments of one
     # call in, [stdout, stderr, success] out. Nil when it is not installed, that
-    # is, not found in PATH.
-    def gh_cli
+    # is, not found in PATH. `capture` runs it, and takes and gives what
+    # Open3.capture3 does.
+    def gh_cli(capture = Open3.method(:capture3))
       folders = ENV.fetch("PATH", "").split(File::PATH_SEPARATOR)
       return unless folders.any? { |folder| File.executable?(File.join(folder, "gh")) }
 
       lambda do |args|
-        stdout, stderr, status = Open3.capture3("gh", *args)
+        stdout, stderr, status = capture.call("gh", *args)
         [stdout, stderr, status.success?]
       end
     end

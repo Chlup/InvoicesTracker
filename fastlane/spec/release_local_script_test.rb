@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "json"
 require "minitest/autorun"
@@ -9,8 +10,9 @@ require "shellwords"
 require "tmpdir"
 
 # Drives Scripts/release-local.sh in a scratch checkout: a clone of a bare repository in a temporary folder, with copies
-# of the scripts and a small project. gh, security, bundle and caffeinate are fakes that log their calls, so no test
-# reaches GitHub, the keychain or a build, and the key folder holds a made-up file.
+# of the scripts and a small project. gh, security, bundle and caffeinate are fakes that log their calls, and a
+# stand-in takes the place of the publish script, so no test reaches GitHub, the keychain or a build. The key folder
+# holds made-up files.
 class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   REPO_ROOT = File.expand_path("../..", __dir__)
   SCRIPT = "Scripts/release-local.sh"
@@ -19,6 +21,14 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   # the script runs in, the folder of the fakes and the log of their calls.
   Checkout = Struct.new(:root, :origin, :seed, :path, :bin, :log, keyword_init: true)
 
+  # A release that ran to its end: what it printed, its status, and the process ID it had.
+  Release = Struct.new(:stdout, :stderr, :status, :pid, keyword_init: true) do
+    # The lines of its own, without what they start with.
+    def own_lines
+      stdout.lines(chomp: true).grep(/\Arelease-local: /).map { |line| line.delete_prefix("release-local: ") }
+    end
+  end
+
   # Git without the settings of the machine, with an identity for the commits.
   GIT_ENVIRONMENT = {
     "GIT_CONFIG_GLOBAL" => File::NULL, "GIT_CONFIG_NOSYSTEM" => "1",
@@ -26,8 +36,10 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     "GIT_COMMITTER_NAME" => "Test", "GIT_COMMITTER_EMAIL" => "test@example.invalid"
   }.freeze
 
-  # What Bundler, which runs these tests, leaves in the environment. The script is started without it.
-  WITHOUT_BUNDLER = %w[BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT]
+  # What Bundler, which runs these tests, leaves in the environment. The script is started without it. Among it is the
+  # PATH from before, BUNDLER_ORIG_PATH, which a release would go back to: it leads to the real tools and not to the
+  # fakes.
+  WITHOUT_BUNDLER = (ENV.keys.grep(/\ABUNDLE/) + %w[BUNDLER_ORIG_PATH RUBYLIB RUBYOPT])
                     .to_h { |name| [name, nil] }.freeze
 
   # A stand-in for gh. The tag of the release is there when FAKE_GH_TAG is found, the account may push unless
@@ -57,12 +69,75 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     esac
   SH
 
-  # A stand-in for a tool that a check never starts.
-  FAKE_TOOL = <<~'SH'
+  # A stand-in for caffeinate.
+  FAKE_CAFFEINATE = <<~'SH'
     #!/bin/sh
-    printf '%s %s\n' "$(basename "$0")" "$*" >> "$FAKE_LOG"
-    exit 1
+    printf 'caffeinate %s\n' "$*" >> "$FAKE_LOG"
   SH
+
+  # A stand-in for security, which prints FAKE_KEY. Without one it fails as for an item that is not there, and with
+  # FAKE_SECURITY_WAITS it waits like one whose dialog nobody answers.
+  FAKE_SECURITY = <<~'SH'
+    #!/bin/sh
+    printf 'security %s\n' "$*" >> "$FAKE_LOG"
+    [ -z "${FAKE_SECURITY_WAITS:-}" ] || sleep 20
+    if [ -z "$FAKE_KEY" ]; then
+      echo 'security: made-up reason' >&2
+      exit 44
+    fi
+    printf '%s\n' "$FAKE_KEY"
+  SH
+
+  # A stand-in for bundle and for the publish script. It logs its call, and with it in FAKE_DETAILS, one JSON object a
+  # line, what it was given: its folder, the names of its variables, the values of a few, only a digest of the key, and
+  # the links in fastlane/. For release_dmg it makes the DMG, for sparkle_feed the feed. FAKE_FAILS names the steps that
+  # fail, which they do once they have made their files, and FAKE_WAITS the one that waits until the file FAKE_GO is
+  # there.
+  FAKE_STEP = <<~'RUBY'
+    require "digest"
+    require "fileutils"
+    require "json"
+
+    $stdout.sync = true
+    publishing = File.basename($PROGRAM_NAME) == "publish-release.sh"
+    step = if publishing then "publish"
+           else ARGV.first == "exec" ? ARGV[2] : ARGV.first
+           end
+    call = publishing ? "publish #{ARGV.join(' ')}" : "bundle #{ARGV.join(' ')}"
+    links = Dir.children("fastlane").sort.select { |name| File.symlink?("fastlane/#{name}") }
+    details = {
+      "step" => step, "pid" => $$, "folder" => Dir.pwd, "names" => ENV.keys,
+      "values" => ENV.to_h.slice(
+        "BUNDLE_FROZEN", "FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT", "GITHUB_REPOSITORY", "LANG", "LC_ALL",
+        "RELEASE_CHANGELOG"
+      ),
+      "key" => ENV["SPARKLE_PRIVATE_KEY"] && Digest::SHA256.hexdigest(ENV["SPARKLE_PRIVATE_KEY"]),
+      "head" => `/usr/bin/git rev-parse HEAD`.strip, "files" => Dir.children("."),
+      "links" => links.to_h { |name| [name, File.read("fastlane/#{name}")] },
+      "ignored" => %w[INT TERM HUP].select { |name| trap(name, "DEFAULT") == "IGNORE" }
+    }
+    File.write(ENV.fetch("FAKE_DETAILS"), "#{JSON.generate(details)}\n", mode: "a")
+    File.write(ENV.fetch("FAKE_LOG"), "#{call}\n", mode: "a")
+    puts "the fake runs #{step}"
+
+    400.times { File.exist?(ENV.fetch("FAKE_GO")) ? break : sleep(0.05) } if ENV["FAKE_WAITS"] == step
+    if ENV["FAKE_LEAVES_A_PROCESS"] && step == "release_dmg"
+      left = spawn("sleep", "20", in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true)
+      File.write(ENV.fetch("FAKE_LEAVES_A_PROCESS"), left.to_s)
+    end
+    numbers = ARGV.grep(/\A(version|build):/).map { |argument| argument.split(":", 2).last }
+    dmg = "build/InvoicesTracker-#{numbers.join('-')}.dmg"
+    case step
+    when "release_dmg"
+      FileUtils.mkdir_p("build")
+      ENV["FAKE_DMG_PIPE"] ? File.mkfifo(dmg) : File.write(dmg, "the image of #{details['head']}")
+    when "sparkle_feed"
+      FileUtils.mkdir_p("build/feed")
+      FileUtils.cp(dmg, "build/feed")
+      File.write("build/feed/release.json", "{}")
+    end
+    abort "the fake fails" if ENV["FAKE_FAILS"].to_s.split.include?(step)
+  RUBY
 
   NO_RUNS = '{"workflow_runs":[]}'
   NO_KEYS = "fastlane/.env is missing — copy fastlane/.env.example and fill it in"
@@ -82,8 +157,39 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     exec /usr/bin/git "$@"
   SH
 
+  # A git whose removal of a worktree takes a moment, and says when it starts.
+  SLOW_GIT = <<~'SH'
+    #!/bin/sh
+    case "$*" in
+      *"worktree remove"*) echo 'git worktree remove' >> "$FAKE_LOG"; sleep 0.5 ;;
+    esac
+    exec /usr/bin/git "$@"
+  SH
+
+  # A git that waits for an answer of the remote, and says so with its process ID.
+  WAITING_GIT = <<~'SH'
+    #!/bin/sh
+    case "$*" in
+      *ls-remote*) echo "git ls-remote $$" >> "$FAKE_LOG"; exec sleep 20 ;;
+    esac
+    exec /usr/bin/git "$@"
+  SH
+
   # The pair that the scratch project builds.
   NUMBERS = ["--version", "1.18.0", "--build", "22"].freeze
+
+  # A release of it that is published, too.
+  DEPLOY = [*NUMBERS, "--deploy", "--changelog", "Fixes"].freeze
+
+  # A made-up key in the form of a real one.
+  KEY = ["made up for these tests, no key."].pack("m0").freeze
+
+  # The DMG of the pair, and the copy that it is built in, as paths inside the checkout.
+  DMG = "build/InvoicesTracker-1.18.0-22.dmg"
+  COPY = "build/release-local/copy"
+
+  # How long in seconds a test waits for a release, or for something in it, before it fails.
+  TIME_LIMIT = 15
 
   def test_a_form_that_fits_is_ready_and_names_the_commit
     with_checkout do |checkout|
@@ -360,11 +466,10 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   end
 
   def test_a_git_failure_of_the_checkout_itself_is_one_line_and_no_answer
-    deploy = [*NUMBERS, "--deploy", "--changelog", "Fixes"]
     cases = {
-      "rev-parse" => [["check", *NUMBERS], ["suggest-numbers", "--branch", "main"], NUMBERS],
+      "rev-parse" => [["check", *NUMBERS], ["suggest-numbers", "--branch", "main"]],
       "log" => [["check", *NUMBERS]],
-      "diff" => [["check", *deploy], deploy],
+      "diff" => [["check", *DEPLOY]],
       "for-each-ref" => [["suggest-branches"]]
     }
 
@@ -383,6 +488,19 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
 
       assert_equal ["", 1], [stdout, status.exitstatus], stderr
       assert_equal ["git could not be run — No such file or directory - git\n"], stderr.lines
+    end
+  end
+
+  def test_a_git_failure_of_the_checkout_itself_ends_a_release
+    with_checkout do |checkout|
+      write_tool(File.join(checkout.bin, "git"), FAKE_GIT)
+      { "rev-parse" => NUMBERS, "diff" => DEPLOY, "add" => NUMBERS }.each do |subcommand, options|
+        release = release(checkout, *options, env: { "FAKE_GIT_FAILS" => subcommand })
+
+        assert_equal 1, release.status.exitstatus, subcommand
+        assert_includes release.own_lines, "git #{subcommand == 'add' ? 'worktree add' : subcommand} failed"
+        assert_empty steps(checkout)
+      end
     end
   end
 
@@ -413,15 +531,441 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     end
   end
 
-  def test_the_release_itself_is_not_available_yet
+  def test_a_build_without_deploy_leaves_the_dmg_and_asks_neither_gh_nor_the_keychain
     with_checkout do |checkout|
-      stdout, stderr, status = release_local(checkout, "--version", "1.19.0", "--build", "22")
+      before = state_of(checkout)
+      release = release(checkout, *NUMBERS, "--skip-tests")
 
-      assert_equal 1, status.exitstatus
-      assert_empty stdout
-      assert_includes stderr, "the branch's MARKETING_VERSION is 1.18.0, not the typed 1.19.0"
-      assert_includes stderr, "not available yet"
-      assert_empty calls(checkout)
+      assert_equal [0, ""], [release.status.exitstatus, release.stderr], release.stdout
+      assert_equal "the image of #{head_of(checkout, 'main')}", File.read(in_checkout(checkout, DMG))
+      assert_equal ["InvoicesTracker-1.18.0-22.dmg"], Dir.children(in_checkout(checkout, "build"))
+      assert_equal [
+        "bundle check", "bundle exec fastlane release_dmg version:1.18.0 build:22 deploy:false skip_tests:true"
+      ], calls(checkout).grep_v(/\Acaffeinate /)
+      assert_includes release.own_lines, "commit: #{head_of(checkout, 'main')}"
+      assert_includes release.own_lines, "release: 1.18.0 (22)"
+      assert_includes release.own_lines, "DMG: #{File.realpath(in_checkout(checkout, DMG))}"
+      refute_includes release.stdout, "publish"
+      assert_equal before, state_of(checkout)
+    end
+  end
+
+  def test_a_deploy_builds_makes_the_feed_and_publishes_in_this_order
+    with_checkout do |checkout|
+      FileUtils.mkdir_p(in_checkout(checkout, "build/feed"))
+      File.write(in_checkout(checkout, "build/feed/old"), "of an earlier release")
+      release = release(checkout, *DEPLOY)
+
+      assert_equal [0, ""], [release.status.exitstatus, release.stderr], release.stdout
+      assert_equal [
+        "security find-generic-password -s https://sparkle-project.org -a InvoicesTracker -w",
+        "bundle check",
+        "bundle exec fastlane release_dmg version:1.18.0 build:22 deploy:true skip_tests:false",
+        "bundle exec fastlane sparkle_feed version:1.18.0 build:22",
+        "publish build/feed"
+      ], calls(checkout).grep_v(/\A(gh|caffeinate) /)
+      published = step(checkout, "publish")
+      assert_equal release.pid, published["pid"], "the script takes the place of the run"
+      assert_equal "Chlup/InvoicesTracker", published["values"]["GITHUB_REPOSITORY"]
+      assert_equal File.realpath(checkout.path), published["folder"]
+      assert_equal ["InvoicesTracker-1.18.0-22.dmg", "release.json"],
+                   Dir.children(in_checkout(checkout, "build/feed")).sort
+      assert_gone(checkout)
+    end
+  end
+
+  def test_the_status_of_the_publish_script_is_that_of_the_run
+    with_checkout do |checkout|
+      assert_equal 1, release(checkout, *DEPLOY, env: { "FAKE_FAILS" => "publish" }).status.exitstatus
+      assert_path_exists in_checkout(checkout, DMG)
+      assert_path_exists in_checkout(checkout, "build/feed/release.json")
+    end
+  end
+
+  # What a run says and what its tools print reach a file in the order in which they happen.
+  def test_the_run_says_what_it_does_before_it_does_it
+    with_checkout do |checkout|
+      lines = release(checkout, *DEPLOY).stdout.lines(chomp: true)
+      order = [
+        /\Arelease-local: .*no other local release/, /\Arelease-local: .*awake/,
+        /\Arelease-local: checking 1\.18\.0 \(22\)/,
+        /\Arelease-local: .*choose Allow, not Always Allow/, /\Arelease-local: .*copy of main/,
+        /\Arelease-local: .*key files/, /\Arelease-local: .*gems/, /\Athe fake runs check/,
+        /\Arelease-local: building/, /\Athe fake runs release_dmg/, /\Arelease-local: .*DMG/,
+        /\Arelease-local: .*feed/, /\Athe fake runs sparkle_feed/, /\Arelease-local: removing the copy/,
+        /\Arelease-local: commit: /, /\Arelease-local: publishing/, /\Athe fake runs publish/
+      ]
+
+      found = order.map { |pattern| lines.index { |line| pattern.match?(line) } }
+      refute_includes found, nil, lines.join("\n")
+      assert_equal found.sort, found, lines.join("\n")
+    end
+  end
+
+  def test_a_release_with_problems_names_them_all_and_starts_nothing
+    with_checkout do |checkout|
+      release = release(checkout, "--version", "1.19.0", "--build", "23")
+
+      assert_equal 1, release.status.exitstatus
+      assert_includes release.own_lines, "  • the branch's MARKETING_VERSION is 1.18.0, not the typed 1.19.0 — " \
+                                         "bump it in a PR first"
+      assert_includes release.own_lines, "  • the branch's CURRENT_PROJECT_VERSION is 22, not the typed 23 — " \
+                                         "bump it in a PR first"
+      assert_empty calls(checkout).grep_v(/\Acaffeinate /)
+      refute_path_exists in_checkout(checkout, "build")
+    end
+  end
+
+  def test_the_lanes_run_in_a_copy_of_the_branch_on_github_not_in_the_checkout
+    with_checkout do |checkout|
+      File.write(in_checkout(checkout, "unpushed.txt"), "committed here only\n")
+      git(checkout.path, "add", "unpushed.txt")
+      git(checkout.path, "commit", "--quiet", "--message", "Stay here")
+      File.write(in_checkout(checkout, "dirty.txt"), "not committed\n")
+      # A hook of the checkout would run in the copy, too.
+      write_tool(in_checkout(checkout, ".git/hooks/post-checkout"), "#!/bin/sh\ntouch hook-ran\n")
+      before = state_of(checkout)
+
+      assert_equal 0, release(checkout, *NUMBERS).status.exitstatus
+      %w[check release_dmg].each do |name|
+        lane = step(checkout, name)
+        assert_equal File.join(File.realpath(checkout.path), COPY), lane["folder"]
+        assert_equal head_of(checkout, "main"), lane["head"]
+        assert_empty lane["files"] & %w[unpushed.txt dirty.txt hook-ran]
+      end
+      assert_equal before, state_of(checkout)
+      assert_equal "not committed\n", File.read(in_checkout(checkout, "dirty.txt"))
+    end
+  end
+
+  def test_the_key_files_are_linked_and_survive_the_run
+    with_checkout do |checkout|
+      keys = key_files(checkout)
+
+      assert_equal 0, release(checkout, *NUMBERS).status.exitstatus
+      assert_equal keys, step(checkout, "release_dmg")["links"], "the links in the copy, and what they lead to"
+      assert_equal keys, key_files(checkout)
+      refute File.symlink?(key_file(checkout))
+    end
+  end
+
+  def test_the_sparkle_key_reaches_only_the_two_lanes_and_is_never_printed
+    with_checkout do |checkout|
+      release = release(checkout, *DEPLOY)
+
+      digest = Digest::SHA256.hexdigest(KEY)
+      assert_equal({ "check" => nil, "release_dmg" => digest, "sparkle_feed" => digest, "publish" => nil },
+                   steps(checkout).to_h { |step| [step["step"], step["key"]] })
+      refute_includes release.stdout, KEY
+      refute_includes release.stderr, KEY
+      written = Dir.glob("**/*", File::FNM_DOTMATCH, base: checkout.root).map { |name| File.join(checkout.root, name) }
+      assert_empty written.select { |path| File.file?(path) && File.binread(path).include?(KEY) },
+                   "neither a file nor a logged command line has the key"
+    end
+  end
+
+  # A key that the shell exports is not the one of the keychain, and a build without deploy needs none.
+  def test_a_key_or_a_changelog_exported_by_the_shell_goes_nowhere
+    exported = { "SPARKLE_PRIVATE_KEY" => "exported", "RELEASE_CHANGELOG" => "exported" }
+
+    with_checkout do |checkout|
+      assert_equal 0, release(checkout, *NUMBERS, env: exported).status.exitstatus
+      assert_equal [nil, nil], steps(checkout).map { |step| step["key"] }
+      assert_equal "", step(checkout, "release_dmg")["values"]["RELEASE_CHANGELOG"]
+      refute_includes step(checkout, "check")["names"], "RELEASE_CHANGELOG"
+    end
+  end
+
+  def test_a_changelog_with_shell_syntax_diacritics_and_line_breaks_arrives_as_typed
+    changelog = "- Žluťoučký kůň `id` $(id) $HOME \"x\" 'y' \\n\n- druhý; řádek\n"
+
+    with_checkout do |checkout|
+      release = release(checkout, *NUMBERS, "--deploy", "--changelog", changelog)
+
+      assert_equal 0, release.status.exitstatus, release.stdout
+      assert_equal [changelog] * 2, %w[release_dmg sparkle_feed].map { |name|
+        step(checkout, name)["values"]["RELEASE_CHANGELOG"]
+      }
+      refute_includes step(checkout, "publish")["names"], "RELEASE_CHANGELOG"
+    end
+  end
+
+  def test_missing_gems_are_installed_in_the_copy
+    with_checkout do |checkout|
+      assert_equal 0, release(checkout, *NUMBERS, env: { "FAKE_FAILS" => "check" }).status.exitstatus
+      assert_equal %w[check install release_dmg], steps(checkout).map { |step| step["step"] }
+      assert_equal File.join(File.realpath(checkout.path), COPY), step(checkout, "install")["folder"]
+    end
+
+    with_checkout do |checkout|
+      assert_equal 1, release(checkout, *NUMBERS, env: { "FAKE_FAILS" => "check install" }).status.exitstatus
+      assert_equal %w[check install], steps(checkout).map { |step| step["step"] }
+      assert_gone(checkout)
+    end
+  end
+
+  def test_a_failed_build_publishes_nothing_and_removes_the_copy
+    with_checkout do |checkout|
+      keys = key_files(checkout)
+      release = release(checkout, *DEPLOY, env: { "FAKE_FAILS" => "release_dmg" })
+
+      assert_equal 1, release.status.exitstatus
+      assert_equal %w[check release_dmg], steps(checkout).map { |step| step["step"] }
+      refute_path_exists in_checkout(checkout, DMG)
+      refute_includes release.stdout, "publish-release.sh"
+      assert_gone(checkout)
+      assert_equal keys, key_files(checkout)
+    end
+  end
+
+  def test_a_failed_feed_keeps_the_dmg_and_publishes_nothing
+    with_checkout do |checkout|
+      release = release(checkout, *DEPLOY, env: { "FAKE_FAILS" => "sparkle_feed" })
+
+      assert_equal 1, release.status.exitstatus
+      assert_equal %w[check release_dmg sparkle_feed], steps(checkout).map { |step| step["step"] }
+      assert_path_exists in_checkout(checkout, DMG)
+      refute_path_exists in_checkout(checkout, "build/feed")
+      refute_includes release.stdout, "publish-release.sh"
+      assert_gone(checkout)
+    end
+  end
+
+  def test_a_run_that_is_stopped_ends_its_build_and_removes_the_copy
+    { "TERM" => 143, "INT" => 130 }.each do |signal, status|
+      with_checkout do |checkout|
+        keys = key_files(checkout)
+        release = release(checkout, *DEPLOY, env: { "FAKE_WAITS" => "release_dmg" }) do |pid|
+          wait_for_step(checkout, "release_dmg")
+          Process.kill(signal, pid)
+        end
+
+        assert_equal status, release.status.exitstatus, release.stdout
+        refute running?(step(checkout, "release_dmg")["pid"]), "the build goes on"
+        assert_equal %w[check release_dmg], steps(checkout).map { |step| step["step"] }
+        refute_path_exists in_checkout(checkout, DMG)
+        assert_gone(checkout)
+        assert_equal keys, key_files(checkout)
+      end
+    end
+  end
+
+  def test_a_second_signal_does_not_cut_the_removal_of_the_copy_short
+    with_checkout do |checkout|
+      write_tool(File.join(checkout.bin, "git"), SLOW_GIT)
+      removals = -> { calls(checkout).count("git worktree remove") }
+      release = release(checkout, *NUMBERS, env: { "FAKE_WAITS" => "release_dmg" }) do |pid|
+        wait_for_step(checkout, "release_dmg")
+        before = removals.call
+        Process.kill("TERM", pid)
+        assert wait_until { removals.call > before }, "the copy is not removed"
+        # Ctrl-C in a terminal reaches the whole group.
+        Process.kill("INT", -pid)
+      end
+
+      assert_equal 143, release.status.exitstatus, release.stdout
+      assert_gone(checkout)
+    end
+  end
+
+  # The DMG is a named pipe here, so the run itself waits while it copies it, and no tool is there to end.
+  def test_a_stop_while_no_tool_runs_ends_the_run_the_same_way
+    with_checkout do |checkout|
+      release = release(checkout, *DEPLOY, env: { "FAKE_DMG_PIPE" => "yes" }) do |pid|
+        pipe = in_checkout(checkout, File.join(COPY, DMG))
+        writer = wait_until { open_pipe(pipe) }
+        assert writer, "the run never reads the DMG"
+        Process.kill("TERM", pid)
+        sleep 0.1
+        writer.close
+      end
+
+      assert_equal 143, release.status.exitstatus, release.stdout
+      refute_path_exists in_checkout(checkout, DMG)
+      assert_equal %w[check release_dmg], steps(checkout).map { |step| step["step"] }
+      assert_gone(checkout)
+    end
+  end
+
+  def test_a_stop_while_github_is_asked_ends_the_question
+    with_checkout do |checkout|
+      write_tool(File.join(checkout.bin, "git"), WAITING_GIT)
+      asking = -> { calls(checkout).grep(/\Agit ls-remote /).first&.split&.last&.to_i }
+      release = release(checkout, *NUMBERS) do |pid|
+        assert wait_until(&asking), "the remote is not asked"
+        Process.kill("TERM", pid)
+      end
+
+      assert_equal 143, release.status.exitstatus, release.stdout
+      refute running?(asking.call), "git still waits"
+    end
+  end
+
+  # As when the window of the terminal is closed: nobody reads what the run prints from then on.
+  def test_a_run_whose_output_is_gone_still_removes_the_copy
+    with_checkout do |checkout|
+      reader, writer = IO.pipe
+      release = release(checkout, *NUMBERS, env: { "FAKE_WAITS" => "release_dmg" }, stdout: writer) do |pid|
+        wait_for_step(checkout, "release_dmg")
+        reader.close
+        Process.kill("HUP", pid)
+      end
+
+      assert_equal [129, ""], [release.status.exitstatus, release.stderr]
+      assert_gone(checkout)
+    ensure
+      [reader, writer].each(&:close)
+    end
+  end
+
+  def test_a_stop_while_the_keychain_waits_for_an_answer_builds_nothing
+    with_checkout do |checkout|
+      release = release(checkout, *DEPLOY, env: { "FAKE_SECURITY_WAITS" => "yes" }) do |pid|
+        assert wait_until { calls(checkout).grep(/\Asecurity /).any? }, "the keychain is not asked"
+        Process.kill("INT", pid)
+      end
+
+      assert_equal 130, release.status.exitstatus, release.stdout
+      assert_empty steps(checkout)
+    end
+  end
+
+  def test_a_copy_left_by_a_killed_run_is_cleared
+    with_checkout do |checkout|
+      keys = key_files(checkout)
+      copy = in_checkout(checkout, COPY)
+      away = File.join(checkout.root, "away")
+      git(checkout.path, "worktree", "add", "--quiet", "--detach", away)
+      FileUtils.rm_rf(away)
+      leftovers = {
+        "a copy" => -> {},
+        "a copy that git still holds locked" => -> { git(checkout.path, "worktree", "lock", copy) },
+        "the record of a copy whose folder is gone" => -> { FileUtils.rm_rf(in_checkout(checkout, "build")) }
+      }
+
+      leftovers.each do |name, change|
+        git(checkout.path, "worktree", "add", "--quiet", "--detach", copy)
+        FileUtils.ln_s(key_file(checkout), File.join(copy, "fastlane"))
+        File.write(File.join(copy, "stale.txt"), "of an earlier run")
+        change.call
+        release = release(checkout, *NUMBERS)
+
+        assert_equal 0, release.status.exitstatus, "#{name}: #{release.stdout}#{release.stderr}"
+        refute_includes step(checkout, "release_dmg")["files"], "stale.txt", name
+        refute_path_exists copy, name
+        assert_equal keys, key_files(checkout), name
+      end
+      worktrees = git(checkout.path, "worktree", "list", "--porcelain").scan(/^worktree (.+)$/).flatten
+      assert_equal ["away", "clone"], worktrees.map { |path| File.basename(path) }.sort,
+                   "another worktree whose folder is away keeps its record"
+    end
+  end
+
+  def test_a_second_run_at_the_same_time_is_refused
+    with_checkout do |checkout|
+      worktree = File.join(checkout.root, "work tree")
+      git(checkout.path, "worktree", "add", "--quiet", "--detach", worktree)
+      refuse = lambda do |step|
+        wait_for_step(checkout, step)
+        second = release(checkout, *NUMBERS, dir: worktree)
+        assert_equal 1, second.status.exitstatus
+        assert_includes second.own_lines, "another local release is running"
+      end
+
+      first = release(checkout, *NUMBERS, env: { "FAKE_WAITS" => "release_dmg" }) do
+        refuse.call("release_dmg")
+        assert_path_exists in_checkout(checkout, COPY)
+        File.write(go_file(checkout), "")
+      end
+      assert_equal 0, first.status.exitstatus, first.stdout
+
+      File.delete(go_file(checkout))
+      first = release(checkout, *DEPLOY, env: { "FAKE_WAITS" => "publish" }) do
+        refuse.call("publish")
+        File.write(go_file(checkout), "")
+      end
+      assert_equal 0, first.status.exitstatus, first.stdout
+    end
+  end
+
+  def test_a_tool_that_outlives_the_run_does_not_keep_the_lock
+    with_checkout do |checkout|
+      pid_file = File.join(checkout.root, "left")
+      assert_equal 0, release(checkout, *NUMBERS, env: { "FAKE_LEAVES_A_PROCESS" => pid_file }).status.exitstatus
+      assert running?(File.read(pid_file).to_i), "nothing outlived the run"
+
+      release = release(checkout, *NUMBERS)
+      assert_equal 0, release.status.exitstatus, release.stdout
+    ensure
+      kill(File.read(pid_file).to_i) if File.exist?(pid_file)
+    end
+  end
+
+  def test_a_key_that_cannot_be_read_stops_a_deploy_before_anything_is_built
+    ["", "not base64!", ["too short"].pack("m0")].each do |key|
+      with_checkout do |checkout|
+        release = release(checkout, *DEPLOY, env: { "FAKE_KEY" => key })
+
+        assert_equal 1, release.status.exitstatus, key
+        assert_empty steps(checkout), key
+        refute_path_exists in_checkout(checkout, "build"), key
+        refute_includes release.stdout + release.stderr, key unless key.empty?
+        refute_includes release.stdout + release.stderr, "made-up reason"
+      end
+    end
+  end
+
+  # As when it is started with `bundle exec`: with what Bundler gave these tests, but the PATH of the fakes as the one
+  # from before.
+  def test_the_children_do_not_inherit_the_bundle_of_the_checkout
+    with_checkout do |checkout|
+      bundled = ENV.to_h.slice(*WITHOUT_BUNDLER.keys).merge(
+        "BUNDLER_ORIG_PATH" => path_with_fakes(checkout), "BUNDLE_JOBS" => "1", "LANG" => "C", "LC_ALL" => "C"
+      )
+      release = release(checkout, *DEPLOY, env: bundled)
+
+      assert_equal 0, release.status.exitstatus, release.stdout + release.stderr
+      assert_equal %w[check release_dmg sparkle_feed publish], steps(checkout).map { |step| step["step"] }
+      steps(checkout).each do |step|
+        assert_empty step["names"] & %w[BUNDLE_GEMFILE BUNDLE_JOBS BUNDLER_VERSION RUBYOPT], step["step"]
+        next if step["step"] == "publish"
+
+        assert_equal({ "BUNDLE_FROZEN" => "true", "FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT" => "60",
+                       "LANG" => "en_US.UTF-8", "LC_ALL" => "en_US.UTF-8" },
+                     step["values"].except("RELEASE_CHANGELOG"), step["step"])
+      end
+    end
+  end
+
+  def test_the_command_to_repeat_the_publishing_is_printed_before_it_starts
+    command = "GITHUB_REPOSITORY=Chlup/InvoicesTracker Scripts/ci/publish-release.sh build/feed"
+
+    with_checkout do |checkout|
+      lines = release(checkout, *DEPLOY).stdout.lines(chomp: true)
+      printed = lines.index("release-local: If only the publishing fails, repeat it with: #{command}")
+
+      assert printed, lines.join("\n")
+      assert_operator printed, :<, lines.index("the fake runs publish")
+    end
+  end
+
+  # A shell that starts a program in the background may have it ignore Ctrl-C, and bash cannot trap what is ignored.
+  def test_the_publish_script_can_trap_every_signal
+    with_checkout do |checkout|
+      wrapper = File.join(checkout.root, "ignoring")
+      write_tool(wrapper, "#!/bin/sh\ntrap '' HUP INT TERM\nexec \"$@\"\n")
+
+      assert_equal 0, release(checkout, *DEPLOY, wrapper: [wrapper]).status.exitstatus
+      assert_empty step(checkout, "publish")["ignored"]
+      assert_empty step(checkout, "release_dmg")["ignored"]
+    end
+  end
+
+  def test_the_mac_is_kept_awake_for_the_process_of_the_run
+    with_checkout do |checkout|
+      release = release(checkout, *NUMBERS)
+
+      assert wait_until { calls(checkout).include?("caffeinate -dis -w #{release.pid}") }, calls(checkout).join("\n")
     end
   end
 
@@ -493,8 +1037,13 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
       git(checkout.seed, "remote", "add", "origin", checkout.origin)
       git(root, "clone", "--quiet", checkout.origin, checkout.path)
       File.write(key_file(checkout), "# made up for a test\n")
+      File.write(in_checkout(checkout, "fastlane/AuthKey_TEST.p8"), "made up for a test, too\n")
       write_fakes(checkout)
       yield checkout
+      finished = true
+    ensure
+      # A test that failed may have found a tool that goes on after its release.
+      steps(checkout).each { |step| kill(step["pid"]) } unless finished
     end
   end
 
@@ -503,6 +1052,7 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     FileUtils.mkdir_p(File.join(seed, "InvoicesTracker.xcodeproj"))
     FileUtils.cp_r(File.join(REPO_ROOT, "Scripts"), seed, preserve: true)
     FileUtils.cp_r(File.join(REPO_ROOT, "fastlane/lib"), File.join(seed, "fastlane"))
+    write_tool(File.join(seed, "Scripts/ci/publish-release.sh"), fake_step)
     %w[Gemfile Gemfile.lock .gitignore].each { |name| FileUtils.cp(File.join(REPO_ROOT, name), seed) }
     File.write(File.join(seed, "fastlane/Fastfile"), "lane :release_dmg do |options|\nend\n")
     File.write(File.join(seed, "InvoicesTracker.xcodeproj/project.pbxproj"), project_file)
@@ -526,10 +1076,18 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
 
   def write_fakes(checkout)
     Dir.mkdir(checkout.bin)
+    Dir.mkdir(File.join(checkout.root, "home"))
     write_tool(File.join(checkout.bin, "gh"), FAKE_GH)
-    %w[security bundle caffeinate].each { |name| write_tool(File.join(checkout.bin, name), FAKE_TOOL) }
+    write_tool(File.join(checkout.bin, "caffeinate"), FAKE_CAFFEINATE)
+    write_tool(File.join(checkout.bin, "security"), FAKE_SECURITY)
+    write_tool(File.join(checkout.bin, "bundle"), fake_step)
     # The running Ruby, without its folder, which could hold a real gh.
     write_tool(File.join(checkout.bin, "ruby"), "#!/bin/sh\nexec #{RbConfig.ruby.shellescape} \"$@\"\n")
+  end
+
+  # FAKE_STEP as a program of the running Ruby.
+  def fake_step
+    "#!#{RbConfig.ruby} --disable-gems\n#{FAKE_STEP}"
   end
 
   def write_tool(path, text)
@@ -539,6 +1097,15 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
 
   def key_file(checkout)
     File.join(checkout.path, "fastlane/.env")
+  end
+
+  # The made-up key files of the clone and what they hold, by their names.
+  def key_files(checkout)
+    [".env", "AuthKey_TEST.p8"].to_h { |name| [name, File.read(in_checkout(checkout, "fastlane/#{name}"))] }
+  end
+
+  def in_checkout(checkout, path)
+    File.join(checkout.path, path)
   end
 
   # Runs git in `folder` and gives what it printed.
@@ -582,13 +1149,114 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
 
   # Runs the script of `dir`, the clone unless given, with the fakes first in PATH.
   def release_local(checkout, *args, env: {}, dir: checkout.path)
-    path = [checkout.bin, "/usr/bin", "/bin"].join(File::PATH_SEPARATOR)
-    environment = GIT_ENVIRONMENT.merge(WITHOUT_BUNDLER).merge(
-      "PATH" => path, "FAKE_LOG" => checkout.log, "FAKE_GH_TAG" => "missing", "FAKE_GH_PUSH" => "true",
-      "FAKE_GH_RUNS" => NO_RUNS, "FAKE_GH_DOWN" => nil
-    ).merge(env)
-    stdout, stderr, status = Open3.capture3(environment, File.join(dir, SCRIPT), *args, chdir: dir)
+    stdout, stderr, status = Open3.capture3(environment(checkout, env), File.join(dir, SCRIPT), *args, chdir: dir)
     [stdout.force_encoding(Encoding::UTF_8), stderr.force_encoding(Encoding::UTF_8), status]
+  end
+
+  # The environment of the script, with `env` on top. The home folder is an empty one, so that even the real gh and
+  # security would find neither an account nor a keychain.
+  def environment(checkout, env)
+    GIT_ENVIRONMENT.merge(WITHOUT_BUNDLER).merge(
+      "PATH" => path_with_fakes(checkout), "HOME" => File.join(checkout.root, "home"), "FAKE_LOG" => checkout.log,
+      "FAKE_GH_TAG" => "missing", "FAKE_GH_PUSH" => "true", "FAKE_GH_RUNS" => NO_RUNS, "FAKE_GH_DOWN" => nil,
+      "FAKE_KEY" => KEY, "FAKE_GO" => go_file(checkout), "FAKE_DETAILS" => details_file(checkout),
+      "SPARKLE_PRIVATE_KEY" => nil, "RELEASE_CHANGELOG" => nil
+    ).merge(env)
+  end
+
+  # A PATH in which the fakes come first.
+  def path_with_fakes(checkout)
+    [checkout.bin, "/usr/bin", "/bin"].join(File::PATH_SEPARATOR)
+  end
+
+  # Runs a release of `dir` with `options`, its output in files, and gives the Release. It is in a group of its own, as
+  # in a terminal, and `wrapper` starts it when given. Its standard output goes to `stdout` instead when given. The
+  # block gets its process ID while it runs. Whatever fails, and when it takes too long, nothing of it stays behind.
+  def release(checkout, *options, env: {}, dir: checkout.path, wrapper: [], stdout: nil)
+    files = %w[stdout stderr].map { |name| File.join(Dir.mktmpdir(nil, checkout.root), name) }
+    files.each { |file| File.write(file, "") }
+    pid = spawn(environment(checkout, env), *wrapper, File.join(dir, SCRIPT), *options,
+                chdir: dir, in: File::NULL, out: stdout || files.first, err: files.last, pgroup: true)
+    waiter = Process.detach(pid)
+    yield pid if block_given?
+    assert waiter.join(TIME_LIMIT), "the release hangs: #{files.map { |file| File.read(file) }.join}"
+    printed, complaints = files.map { |file| File.read(file, encoding: "UTF-8") }
+    Release.new(stdout: printed, stderr: complaints, status: waiter.value, pid: pid)
+  ensure
+    [pid, *descendants_of(pid)].each { |process| kill(process) } if waiter&.alive?
+  end
+
+  # The processes that `pid` started, and those that they did.
+  def descendants_of(pid)
+    parents = Open3.capture2("/bin/ps", "-axo", "pid=,ppid=").first.lines.to_h { |line| line.split.map(&:to_i) }
+    parents.keys.select do |process|
+      process = parents[process] until process.nil? || process.zero? || parents[process] == pid
+      process.to_i.positive?
+    end
+  end
+
+  # What the fakes of bundle and of the publish script were given, in the order of their calls.
+  def steps(checkout)
+    file = details_file(checkout)
+    File.exist?(file) ? File.readlines(file, encoding: "UTF-8").map { |line| JSON.parse(line) } : []
+  end
+
+  # The last call of the step `name`.
+  def step(checkout, name)
+    steps(checkout).reverse.find { |step| step["step"] == name } || flunk("#{name} never ran")
+  end
+
+  def details_file(checkout)
+    File.join(checkout.root, "details.jsonl")
+  end
+
+  # The file that lets a fake go on which waits.
+  def go_file(checkout)
+    File.join(checkout.root, "go")
+  end
+
+  # That a run left neither its copy nor git's record of it.
+  def assert_gone(checkout)
+    refute_path_exists in_checkout(checkout, "build/release-local")
+    assert_equal 1, git(checkout.path, "worktree", "list").lines.size
+  end
+
+  def wait_for_step(checkout, name)
+    assert wait_until { steps(checkout).any? { |step| step["step"] == name } }, "#{name} never ran"
+  end
+
+  # Waits until the block gives something, and gives that, or nil when it takes too long.
+  def wait_until
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIME_LIMIT
+    until (found = yield)
+      return if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.02
+    end
+    found
+  end
+
+  # The named pipe `path` open for writing, nil while nobody reads it.
+  def open_pipe(path)
+    File.open(path, File::WRONLY | File::NONBLOCK)
+  rescue Errno::ENOENT, Errno::ENXIO
+    nil
+  end
+
+  def running?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
+
+  # Kills one process that a test started. 0 and 1 are never one: 0 stands for the group of the test itself.
+  def kill(pid)
+    return unless pid > 1
+
+    Process.kill("KILL", pid)
+  rescue Errno::ESRCH, Errno::EPERM
+    nil
   end
 
   # Runs `check` with `options`, and gives its answer read from JSON, its standard error and its status.
