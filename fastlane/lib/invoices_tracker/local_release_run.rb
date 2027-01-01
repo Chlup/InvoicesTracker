@@ -14,7 +14,7 @@ module InvoicesTracker
   # that publishes it. It builds the head of the branch on GitHub in a copy, a
   # git worktree of its own under `build/`, so that the checkout, its branch and
   # what is not committed there stay as they are. However the run ends, the copy
-  # is removed.
+  # is removed, unless this process itself is killed: then the next run clears it.
   #
   # Every line of its own goes to `out` and starts with PREFIX. Every tool runs
   # through SupervisedCommand with `stops`, so a signal that asks the run to stop
