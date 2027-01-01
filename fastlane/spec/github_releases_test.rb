@@ -23,6 +23,11 @@ class InvoicesTrackerGitHubReleasesTest < Minitest::Test
   DEFAULT_WORKFLOWS = ["api", "repos/Chlup/InvoicesTracker/contents/.github/workflows"].freeze
   BUILT_WORKFLOWS = ["api", "repos/Chlup/InvoicesTracker/contents/.github/workflows?ref=#{COMMIT}"].freeze
 
+  # The calls that ask what the signed-in account may do in the repository, and for the newest runs of the release
+  # workflow.
+  REPOSITORY_CALL = ["api", "repos/Chlup/InvoicesTracker"].freeze
+  RUNS_CALL = ["api", "repos/Chlup/InvoicesTracker/actions/workflows/release.yml/runs?per_page=100"].freeze
+
   # What a failing gh may print, neither of which belongs in an error message:
   # a token, as the debug trace of a request could show it, and the body of the
   # response.
@@ -563,5 +568,68 @@ class InvoicesTrackerGitHubReleasesTest < Minitest::Test
 
     assert_equal [], changes
     assert_equal [default_call, built_call], gh_calls
+  end
+
+  def may_write?(gh)
+    InvoicesTracker::GitHubReleases.may_write?(repository: REPOSITORY, gh: gh)
+  end
+
+  def test_an_account_that_may_push_may_write
+    gh = fake_gh(REPOSITORY_CALL => printed(JSON.generate("permissions" => { "push" => true, "admin" => false })))
+
+    assert_equal true, may_write?(gh)
+    assert_equal [REPOSITORY_CALL], gh_calls
+  end
+
+  def test_an_account_that_may_not_push_or_has_no_permissions_may_not_write
+    [{ "permissions" => { "push" => false } }, { "permissions" => {} }, { "permissions" => nil }, {}].each do |answer|
+      assert_equal false, may_write?(fake_gh(REPOSITORY_CALL => printed(JSON.generate(answer)))), answer.inspect
+    end
+  end
+
+  def test_a_question_about_the_account_that_fails_or_is_answered_with_no_repository_raises_an_error
+    [refused(401), NOT_FOUND, printed("<!DOCTYPE html>"), printed("[]")].each do |answer|
+      error = assert_raises(RuntimeError, answer.inspect) { may_write?(fake_gh(REPOSITORY_CALL => answer)) }
+
+      assert_names_call_without_output REPOSITORY_CALL, error
+    end
+  end
+
+  def unfinished_runs(gh)
+    InvoicesTracker::GitHubReleases.unfinished_runs(repository: REPOSITORY, workflow: "release.yml", gh: gh)
+  end
+
+  # A run of a workflow as GitHub lists it.
+  def run_of(status, number)
+    { "id" => number, "status" => status, "conclusion" => status == "completed" ? "success" : nil,
+      "display_title" => "InvoicesTracker run #{number}", "name" => "Release",
+      "html_url" => "https://github.com/Chlup/InvoicesTracker/actions/runs/#{number}" }
+  end
+
+  def test_every_run_that_is_not_completed_is_unfinished
+    statuses = %w[completed queued in_progress completed waiting pending requested]
+    runs = statuses.each_with_index.map { |status, index| run_of(status, index) }
+    gh = fake_gh(RUNS_CALL => printed(JSON.generate("total_count" => runs.size, "workflow_runs" => runs)))
+
+    found = unfinished_runs(gh)
+
+    assert_equal [1, 2, 4, 5, 6].map { |number| "InvoicesTracker run #{number}" }, found.map { |run| run["title"] }
+    assert_equal "https://github.com/Chlup/InvoicesTracker/actions/runs/1", found.first["url"]
+    assert_equal [RUNS_CALL], gh_calls
+  end
+
+  def test_a_workflow_that_never_ran_has_no_unfinished_run
+    gh = fake_gh(RUNS_CALL => printed(JSON.generate("total_count" => 0, "workflow_runs" => [])))
+
+    assert_equal [], unfinished_runs(gh)
+  end
+
+  def test_a_question_about_the_runs_that_fails_or_is_answered_with_no_list_raises_an_error
+    [refused(502), NOT_FOUND, printed("{}"), printed("[]"), printed('{"workflow_runs":[{"status":"queued"}]}')]
+      .each do |answer|
+        error = assert_raises(RuntimeError, answer.inspect) { unfinished_runs(fake_gh(RUNS_CALL => answer)) }
+
+        assert_names_call_without_output RUNS_CALL, error
+      end
   end
 end

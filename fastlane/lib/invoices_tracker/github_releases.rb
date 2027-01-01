@@ -9,14 +9,16 @@ module InvoicesTracker
   # about the releases already published: whether the git tag of a release
   # exists, and which release is the Latest one, with the text of its update
   # feed. It also asks which workflow files a commit adds or changes, compared
-  # with the default branch. `gh` is a callable that is passed in, so a test
-  # never reaches the network. It takes the arguments of one call, an array, and
-  # gives back what the tool printed and whether it succeeded, `[stdout, stderr,
-  # success]`. The workflow passes one that runs the real tool, which signs in
-  # with the token in its environment, so no token passes through here. A call
-  # that fails is reported by its arguments and the HTTP status gh printed for
-  # it, if any, and by nothing else of its output, which may hold a token or the
-  # body of the response. The repository, the tag and the commit go into the
+  # with the default branch, and, for a release made from a Mac, whether the
+  # signed-in account may write and which runs of a workflow are not over. `gh`
+  # is a callable that is passed in, so a test never reaches the network. It
+  # takes the arguments of one call, an array, and gives back what the tool
+  # printed and whether it succeeded, `[stdout, stderr, success]`. The workflow
+  # passes one that runs the real tool, which signs in with the token in its
+  # environment, so no token passes through here. A call that fails is reported
+  # by its arguments and the HTTP status gh printed for it, if any, and by
+  # nothing else of its output, which may hold a token or the body of the
+  # response. The repository, the tag and the commit go into the
   # addresses as they are: callers pass names that were checked before. GitHub
   # answers 404 for a repository that does not exist or that the token cannot
   # see, as it does for a tag, a release or a folder that is not there, so a
@@ -100,6 +102,49 @@ module InvoicesTracker
       call_gh(gh, ["api", "-H", "Accept: application/octet-stream", "repos/#{repository}/releases/assets/#{id}"])
     end
     private_class_method :download_asset
+
+    # Whether the account that gh is signed in to may write to `repository`,
+    # given as `owner/name`, which publishing a release needs: GitHub lists the
+    # permissions of that account with the repository, and one it does not list
+    # is one it does not have. Raises RuntimeError, naming the call and quoting
+    # nothing of the answer, when the question fails and when the answer is no
+    # repository.
+    def may_write?(repository:, gh:)
+      args = ["api", "repos/#{repository}"]
+      answer = parse_json(call_gh(gh, args))
+      raise "#{command_line(args)} printed something that is not a repository" unless answer.is_a?(Hash)
+
+      permissions = answer["permissions"]
+      permissions.is_a?(Hash) && permissions["push"] == true
+    end
+
+    # The runs of the workflow file `workflow` of `repository`, given as
+    # `owner/name`, that are not over: every one of the newest hundred whose
+    # status is not `completed`, so one that is queued or waiting counts too.
+    # Each is a Hash with its `title` and the `url` of its page, newest first.
+    #
+    # Raises RuntimeError, naming the call and quoting nothing of the answer,
+    # when the question fails, a workflow that GitHub does not know included,
+    # and when the answer is no list of runs.
+    def unfinished_runs(repository:, workflow:, gh:)
+      args = ["api", "repos/#{repository}/actions/workflows/#{workflow}/runs?per_page=100"]
+      read_runs(args, call_gh(gh, args))
+        .reject { |run| run["status"] == "completed" }
+        .map { |run| { "title" => run["display_title"], "url" => run["html_url"] } }
+    end
+
+    # The runs in `body`, the JSON that gh printed for the call `args`. Raises
+    # RuntimeError, naming the call and quoting nothing of the body, unless it
+    # is a list of runs that each have a status, a title and an address.
+    def read_runs(args, body)
+      answer = parse_json(body)
+      runs = answer["workflow_runs"] if answer.is_a?(Hash)
+      fields = %w[status display_title html_url]
+      return runs if runs.is_a?(Array) && runs.all? { |run| run.is_a?(Hash) && run.values_at(*fields).all?(String) }
+
+      raise "#{command_line(args)} printed something that is not a list of runs"
+    end
+    private_class_method :read_runs
 
     # Runs the gh call `args` and gives what it printed on stdout, as UTF-8 text.
     # The label of the string that gh's output arrives in is not trusted: Open3

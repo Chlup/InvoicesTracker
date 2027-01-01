@@ -73,11 +73,7 @@ module InvoicesTracker
       private_key = facts.sparkle_private_key
       public_key = derive_public_key(private_key)
 
-      found = []
-      found.concat(ReleaseNotes.errors(facts.changelog, deploy: true))
-      found.concat(tag_errors(facts))
-      found.concat(latest_release_errors(facts))
-      found.concat(workflow_errors(facts))
+      found = release_errors(facts)
       if plist
         found.concat(feed_url_errors(plist))
       else
@@ -86,6 +82,19 @@ module InvoicesTracker
       found.concat(private_key_errors(private_key, public_key))
       found.concat(public_key_errors(plist, public_key)) if plist
       found
+    end
+
+    # The problems of `errors` that need neither the app's Info.plist nor the
+    # private key, which `errors` puts first: those of the changelog, then those
+    # of `branch_errors`. For a check before anything is built.
+    def release_errors(facts)
+      ReleaseNotes.errors(facts.changelog, deploy: true) + branch_errors(facts)
+    end
+
+    # The problems that the branch and its numbers decide, whatever else is
+    # typed: those of the tag, the Latest release and the workflow files.
+    def branch_errors(facts)
+      tag_errors(facts) + latest_release_errors(facts) + workflow_errors(facts)
     end
 
     # The problem with the tag of this release, if it exists already: a release

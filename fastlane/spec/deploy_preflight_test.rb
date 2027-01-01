@@ -247,6 +247,33 @@ class InvoicesTrackerDeployPreflightTest < Minitest::Test
     ], found
   end
 
+  def test_the_problems_of_the_release_itself_are_the_head_of_the_errors
+    broken = {
+      changelog: "", tag_exists: true, latest_release: latest(feed_of_build(12)),
+      workflow_changes: [".github/workflows/release.yml"], info_plist: nil, sparkle_private_key: nil
+    }
+    found = InvoicesTracker::DeployPreflight.release_errors(facts(**broken))
+
+    assert_equal [
+      "the changelog is empty — a deploy needs release notes",
+      "the release v1.7.0-10 already exists — choose a new build number",
+      "build 10 is not higher than 12, the newest published build",
+      WORKFLOW_PROBLEM.call(".github/workflows/release.yml")
+    ], found
+    assert_equal found, errors(**broken).first(found.size)
+  end
+
+  # For a look at a branch before its release notes are typed.
+  def test_the_problems_the_branch_decides_leave_the_changelog_out
+    broken = { changelog: "", tag_exists: true, latest_release: latest(nil) }
+
+    assert_equal [
+      "the release v1.7.0-10 already exists — choose a new build number",
+      "the Latest release v1.0 has no appcast.xml — only the release workflow may publish releases"
+    ], InvoicesTracker::DeployPreflight.branch_errors(facts(**broken))
+    assert_equal [], InvoicesTracker::DeployPreflight.branch_errors(facts(changelog: ""))
+  end
+
   # The facts hold the private key, and a log must never show it, whether the
   # facts are printed on purpose or end up in a failed assertion.
   def test_the_facts_print_without_the_private_key
