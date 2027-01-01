@@ -253,6 +253,14 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
     assert_match(/`release_dmg`[^.]*merge `main`/, local_prose)
   end
 
+  # What a deploy compares with main is what runs from the checkout.
+  def test_the_local_section_names_the_release_scripts_that_a_deploy_compares_with_main
+    bullet = local_section[/^- the release scripts of your checkout .*?(?=^- )/m].to_s.gsub(/\s+/, " ")
+
+    assert_equal ["Scripts/release-local.sh", "Scripts/ci/publish-release.sh", "fastlane/lib/", "main"],
+                 bullet.scan(/`([^`]+)`/).flatten
+  end
+
   # Two keys, two answers: codesign may keep asking nobody, the key of the update feed must ask every time.
   def test_the_local_section_says_which_key_is_allowed_for_good_and_which_never
     assert_match(/Developer ID key[^.]*Always Allow/, local_prose)

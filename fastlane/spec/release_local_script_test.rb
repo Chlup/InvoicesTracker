@@ -283,21 +283,37 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
   end
 
   def test_a_deploy_from_a_checkout_with_changed_release_scripts_is_refused
-    deploy = [*NUMBERS, "--deploy", "--changelog", "Fixes"]
-
     with_checkout do |checkout|
-      changed = File.join(checkout.path, "fastlane/lib/invoices_tracker/release_notes.rb")
-      original = File.read(changed)
-      File.write(changed, "# changed\n", mode: "a")
-      assert_equal [STALE_SCRIPTS], check(checkout, *deploy).first["problems"], "a changed file"
+      ["Scripts/release-local.sh", "Scripts/ci/publish-release.sh",
+       "fastlane/lib/invoices_tracker/release_notes.rb"].each do |name|
+        with_the_file(checkout, name, "#{File.read(in_checkout(checkout, name))}# changed\n") do
+          assert_equal [STALE_SCRIPTS], check(checkout, *DEPLOY).first["problems"], "#{name} changed"
+        end
+      end
+      # A file that only the lanes load, so that the script still starts without it.
+      with_the_file(checkout, "fastlane/lib/invoices_tracker/dmg_tool.rb", nil) do
+        assert_equal [STALE_SCRIPTS], check(checkout, *DEPLOY).first["problems"], "a missing file"
+      end
+      with_the_file(checkout, "fastlane/lib/extra.rb", "# new\n") do
+        assert_equal [STALE_SCRIPTS], check(checkout, *DEPLOY).first["problems"], "a new file"
+      end
 
-      File.write(changed, original)
-      File.write(File.join(checkout.path, "Scripts/extra.sh"), "true\n")
-      assert_equal [STALE_SCRIPTS], check(checkout, *deploy).first["problems"], "a new file"
+      push(checkout, "Scripts/ci/publish-release.sh", "# changed on main\n")
+      assert_equal [STALE_SCRIPTS], check(checkout, *DEPLOY).first["problems"], "main moved on"
+    end
+  end
 
-      File.delete(File.join(checkout.path, "Scripts/extra.sh"))
+  # Every bundle call of a release is made in the copy, and no release runs the other scripts.
+  def test_a_deploy_is_not_refused_for_files_of_the_checkout_that_no_release_runs
+    with_checkout do |checkout|
+      ["Gemfile", "Gemfile.lock", "Scripts/release.sh", "Scripts/extra.sh"].each do |name|
+        File.write(in_checkout(checkout, name), "# changed\n", mode: "a")
+      end
       push(checkout, "Gemfile", "# changed on main\n")
-      assert_equal [STALE_SCRIPTS], check(checkout, *deploy).first["problems"], "main moved on"
+
+      answer, _stderr, status = check(checkout, *DEPLOY)
+
+      assert_equal [0, []], [status.exitstatus, answer["problems"]]
     end
   end
 
@@ -870,7 +886,7 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     with_checkout do |checkout|
       release = release(checkout, *DEPLOY, env: { "FAKE_WAITS" => "release_dmg" }) do
         wait_for_step(checkout, "release_dmg")
-        push(checkout, "Scripts/more.sh", "true\n")
+        push(checkout, "fastlane/lib/more.rb", "# new on main\n")
         git(checkout.path, "fetch", "--quiet", "origin")
         File.write(go_file(checkout), "")
       end
@@ -1297,6 +1313,16 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
 
   def in_checkout(checkout, path)
     File.join(checkout.path, path)
+  end
+
+  # Yields with the file `name` of the clone holding `text`, or gone when that is nil, and puts it back.
+  def with_the_file(checkout, name, text)
+    path = in_checkout(checkout, name)
+    original = File.read(path) if File.exist?(path)
+    text ? File.write(path, text) : File.delete(path)
+    yield
+  ensure
+    original ? File.write(path, original) : FileUtils.rm_f(path)
   end
 
   # Runs git in `folder` and gives what it printed.

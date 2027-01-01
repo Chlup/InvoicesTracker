@@ -340,8 +340,9 @@ and also needs:
   repository;
 - the Sparkle private key in the login keychain, where
   `generate_keys --account InvoicesTracker` put it;
-- the release scripts of your checkout (`Scripts/`, `fastlane/lib/`, `Gemfile`
-  and `Gemfile.lock`) as they are on `main` on GitHub;
+- the release scripts of your checkout (`Scripts/release-local.sh`,
+  `Scripts/ci/publish-release.sh` and `fastlane/lib/`) as they are on `main` on
+  GitHub;
 - no run of the workflow "Release" that is queued, waiting or going.
 
 ### Running it

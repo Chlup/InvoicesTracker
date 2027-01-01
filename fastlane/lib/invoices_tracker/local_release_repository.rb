@@ -26,8 +26,9 @@ module InvoicesTracker
     GitError = Class.new(StandardError)
 
     # What a release runs from the checkout itself, and not from the commit
-    # that it builds.
-    RELEASE_SCRIPTS = ["Scripts", "fastlane/lib", "Gemfile", "Gemfile.lock"].freeze
+    # that it builds: the script, the Ruby code it starts, and the script that
+    # publishes. Every bundle call is made in the copy, with its Gemfile.
+    RELEASE_SCRIPTS = ["Scripts/release-local.sh", "Scripts/ci/publish-release.sh", "fastlane/lib"].freeze
 
     # What a fetch must leave out, whatever the git configuration says, so that
     # it writes the remote-tracking refs it is asked for and nothing else. The
