@@ -242,14 +242,13 @@ module InvoicesTracker
     # itself, and keeps the lock open in it. The script is the checkout's, where
     # the person may have gone on working or have switched branches during the
     # build: it does not run unless the release scripts are still those of
-    # `main`, the commit that the checks compared them with.
+    # `main`, the commit that the checks compared them with, and git can tell.
     def publish(main)
       step "comparing the release scripts of the checkout with those of main once more"
       again = "GITHUB_REPOSITORY=#{Release::REPOSITORY} #{PUBLISH_SCRIPT} #{FEED}"
       if @repository.scripts_differ_from?(main)
-        say "the release scripts of the checkout changed during the build, nothing was published"
-        say "once they are those of main again, publish it with: #{again}"
-        return 1
+        return not_published("the release scripts of the checkout changed during the build, nothing was published",
+                             "once they are those of main again, publish it with: #{again}")
       end
 
       say "If only the publishing fails, repeat it with: #{again}"
@@ -257,6 +256,18 @@ module InvoicesTracker
       @stops.release!
       script = path(PUBLISH_SCRIPT)
       exec({ "GITHUB_REPOSITORY" => Release::REPOSITORY }, [script, script], FEED, chdir: root, @lock => @lock)
+    rescue LocalReleaseRepository::GitError => e
+      not_published("#{e.message}, so the release scripts could not be compared and nothing was published",
+                    "if they are still those of main, publish it with: #{again}")
+    end
+
+    # Says why a finished release is not published, and how the person can do it,
+    # and gives the status for that, unless a signal asked the run to stop.
+    def not_published(reason, remedy)
+      say reason
+      say remedy
+      @stops.check!
+      1
     end
 
     # Runs the fastlane lane `name` in the copy with the version, the build and

@@ -194,6 +194,15 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
     exec /usr/bin/git "$@"
   SH
 
+  # A git whose comparison of files fails once the folder FAKE_FEED is there, so only the one before the hand-over does.
+  LATE_FAILING_GIT = <<~'SH'
+    #!/bin/sh
+    case "$*" in
+      *" diff "*) if [ -d "$FAKE_FEED" ]; then echo 'fatal: made up for a test' >&2; exit 128; fi ;;
+    esac
+    exec /usr/bin/git "$@"
+  SH
+
   # The pair that the scratch project builds.
   NUMBERS = ["--version", "1.18.0", "--build", "22"].freeze
 
@@ -777,6 +786,24 @@ class InvoicesTrackerReleaseLocalScriptTest < Minitest::Test
       assert_path_exists in_checkout(checkout, DMG)
       assert_path_exists in_checkout(checkout, "build/feed/release.json")
       assert_equal changed, File.read(script)
+      assert_gone(checkout)
+    end
+  end
+
+  def test_release_scripts_that_cannot_be_compared_after_the_build_keep_a_deploy_from_publishing
+    with_checkout do |checkout|
+      write_tool(File.join(checkout.bin, "git"), LATE_FAILING_GIT)
+      release = release(checkout, *DEPLOY, env: { "FAKE_FEED" => in_checkout(checkout, "build/feed") })
+
+      assert_equal [1, ""], [release.status.exitstatus, release.stderr], release.stdout
+      assert_equal %w[check release_dmg sparkle_feed], steps(checkout).map { |step| step["step"] }
+      assert_equal [
+        "git diff failed, so the release scripts could not be compared and nothing was published",
+        "if they are still those of main, publish it with: " \
+        "GITHUB_REPOSITORY=Chlup/InvoicesTracker Scripts/ci/publish-release.sh build/feed"
+      ], release.own_lines.last(2)
+      assert_path_exists in_checkout(checkout, DMG)
+      assert_path_exists in_checkout(checkout, "build/feed/release.json")
       assert_gone(checkout)
     end
   end

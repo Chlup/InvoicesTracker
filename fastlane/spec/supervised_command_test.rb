@@ -107,6 +107,27 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     sleep
   RUBY
 
+  # A command that starts a helper in a group of its own when TERM comes, and ends at once. The helper lives for as many
+  # seconds as the second argument says, starts a job in a group of its own and ends. It may then be listed and be gone
+  # before it is asked for its session, when nothing else of the command runs.
+  SHORT_HELPER = <<~'RUBY'
+    trap("TERM") do
+      fork do
+        Process.setpgid(0, 0)
+        sleep ARGV.last.to_f
+        spawn(*ENV.fetch("JOB").split, pgroup: true)
+        exit!(0)
+      end
+      exit!(0)
+    end
+    File.write(ARGV.first, $$.to_s)
+    sleep
+  RUBY
+
+  # How often the command with the short helper is stopped, and how many of them at the same time.
+  SHORT_HELPER_RUNS = 48
+  AT_THE_SAME_TIME = 6
+
   def test_it_gives_the_status_of_the_command
     Dir.mktmpdir do |dir|
       status = SupervisedCommand.run(
@@ -196,6 +217,29 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     assert_no_job_survives(LATE_SESSION)
   end
 
+  # Most runs end well whatever is done, so there are many, each with another life of the helper.
+  def test_the_job_of_a_helper_that_ends_while_it_is_looked_for_is_ended
+    job = unique_job
+    Dir.mktmpdir do |dir|
+      lives = Array.new(SHORT_HELPER_RUNS) { |run| 0.15 * run / SHORT_HELPER_RUNS }
+      runs = Queue.new(lives.each_with_index.map { |life, run| [File.join(dir, run.to_s), life] })
+      runs.close
+      threads = Array.new(AT_THE_SAME_TIME) do
+        Thread.new do
+          while (pid_file, life = runs.pop)
+            stop_from_inside([*RUBY, "-e", SHORT_HELPER, "--", pid_file, life.to_s], pid_file, env: { "JOB" => job })
+          end
+        end
+      end
+      threads.each(&:value)
+    end
+    sleep 0.2 # A helper that was missed may still be about to start its job.
+
+    assert_empty running_jobs(job)
+  ensure
+    running_jobs(job).each { |pid| kill(pid) }
+  end
+
   # One in another session of the test, and one that the Ruby which runs the command started itself.
   def test_a_process_that_the_command_did_not_start_is_left_alone
     job = unique_job
@@ -260,6 +304,15 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     ensure
       [pid, *pids].compact.each { |process| kill(process) } unless finished
     end
+  end
+
+  # Runs `argv` in this process and stops it once the file `pid_file` is there, without a signal to this process.
+  def stop_from_inside(argv, pid_file, env:)
+    stops = SupervisedCommand::Stops.new
+    stopper = Thread.new { stops.note("TERM") if wait_until { File.exist?(pid_file) } }
+    assert_raises(SupervisedCommand::Stopped) { SupervisedCommand.run(argv, env: env, stops: stops) }
+  ensure
+    stopper&.join
   end
 
   # That no job of `program`, which starts some after the signal, runs once the command was stopped.

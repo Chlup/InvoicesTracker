@@ -185,7 +185,9 @@ module InvoicesTracker
     # started, also what starts after the signal. Some of it may be in other
     # sessions, as the xcodebuild of fastlane is, and nothing leads to those any
     # more once their parent is gone. So the family is looked up before the
-    # signal goes out, and again and again until the command has ended.
+    # signal goes out, and again and again until the command has ended. It is
+    # gone when two looks in a row find nothing: the first may have come right
+    # between the end of a process and the start of the one that it began.
     def end_all(pid, command, signal, patience)
       family = ProcessFamily.new(pid)
       family.running
@@ -194,7 +196,10 @@ module InvoicesTracker
       family.running until command.join(INTERVAL) || now > deadline
 
       deadline = now + KILL_PATIENCE
-      until (left = family.running).empty? || now > deadline
+      empty_looks = 0
+      until empty_looks == 2 || now > deadline
+        left = family.running
+        empty_looks = left.empty? ? empty_looks + 1 : 0
         left.each { |process| deliver("KILL", process.pid) }
         sleep INTERVAL
       end
