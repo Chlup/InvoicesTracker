@@ -119,7 +119,7 @@ module InvoicesTracker
 
       if latest.appcast_xml.nil?
         return ["the Latest release #{latest.tag} has no appcast.xml — " \
-                "only the release workflow may publish releases"]
+                "only the release workflow and Scripts/release-local.sh may publish releases"]
       end
 
       newest = Sparkle.latest_build(latest.appcast_xml)

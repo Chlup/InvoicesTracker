@@ -205,13 +205,14 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
   end
 
   def test_the_readme_warns_about_hand_made_releases_and_about_who_may_use_the_secrets
-    assert_match(/Only the workflow should create releases/, prose)
+    assert_match(%r{Only the workflow and `Scripts/release-local\.sh` should create releases}, prose)
     assert_match(/anyone with write access/i, prose)
   end
 
   def test_the_readme_names_the_test_signing_of_the_runner_and_the_suites_it_leaves_out
     assert_match(/ad hoc/, prose)
     LEFT_OUT_SUITES.each { |suite| assert_includes section, "`#{suite}`" }
+    assert_match(/The `dmg` lane still runs them/, prose)
   end
 
   # The preflight's message about a missing setting names fastlane/.env, which a runner does not have.
@@ -227,12 +228,89 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
     assert_match(/`fastlane\/README\.md`, "Release from GitHub"/, agents)
   end
 
+  def test_agents_md_names_the_local_release_and_who_may_publish
+    agents = File.read(AGENTS, encoding: "UTF-8").gsub(/\s+/, " ")
+
+    assert_includes agents, "`Scripts/release-local.sh`"
+    assert_includes agents, "`/release-local`"
+    assert_match(/`fastlane\/README\.md`, "Release from this Mac"/, agents)
+    assert_match(%r{only the release workflow and `Scripts/release-local\.sh` publish releases}, agents)
+  end
+
+  def test_the_readme_has_a_section_on_releasing_from_this_mac_after_the_one_on_github
+    text = File.read(README, encoding: "UTF-8")
+
+    assert_operator text.index(/^## Release from GitHub$/), :<, text.index(/^## Release from this Mac$/).to_i
+    assert_includes text[/\A.*?(?=^## )/m], "(#release-from-this-mac)"
+  end
+
+  def test_the_local_section_says_what_to_run_and_what_it_needs
+    assert_includes local_section, "Scripts/release-local.sh --version"
+    assert_includes local_section, "`/release-local`"
+    assert_includes local_section, "`fastlane/.env`"
+    assert_match(/Sparkle (private )?key[^.]*login keychain/, local_prose)
+    assert_includes local_section, "`gh auth login`"
+    assert_match(/`release_dmg`[^.]*merge `main`/, local_prose)
+  end
+
+  # Two keys, two answers: codesign may keep asking nobody, the key of the update feed must ask every time.
+  def test_the_local_section_says_which_key_is_allowed_for_good_and_which_never
+    assert_match(/Developer ID key[^.]*Always Allow/, local_prose)
+    assert_match(/Sparkle key[^.]*Allow, never Always Allow/, local_prose)
+    assert_match(/any program on the Mac[^.]*without asking/, local_prose)
+  end
+
+  # Unlike the dmg lane, a run leaves the DMG of an earlier one where it is until the new one is complete.
+  def test_the_local_section_says_where_the_dmg_is_and_when_it_is_the_new_one
+    assert_includes local_section, "build/InvoicesTracker-<version>-<build>.dmg"
+    assert_includes local_section, "`DMG: `"
+    assert_match(/earlier DMG of the same name stays/, local_prose)
+  end
+
+  def test_the_local_section_says_that_failed_tests_run_once_more
+    assert_match(/once more/, local_prose)
+    assert_includes local_section, "Tests that needed a second run:"
+  end
+
+  def test_the_local_section_names_what_differs_from_the_workflow
+    assert_match(/author/, local_prose)
+    assert_includes local_section, "`github-actions[bot]`"
+    assert_match(/Xcode[^.]*selected on the Mac/, local_prose)
+    assert_match(/Xcode 27\.1/, local_prose)
+    assert_match(/screen[^.]*lock/i, local_prose)
+  end
+
+  # What the publish script does after a failure is its help's to say, and the section promises no more.
+  def test_the_local_section_says_what_is_left_after_a_failed_publish
+    assert_includes local_section, "GITHUB_REPOSITORY=Chlup/InvoicesTracker Scripts/ci/publish-release.sh build/feed"
+    assert_match(/only if the release was a draft, or is gone/, publish_script_help)
+    assert_match(/draft[^.]*tag[^.]*may be left/, local_prose)
+    assert_includes local_section, "[When a deploy fails](#when-a-deploy-fails)"
+  end
+
+  def test_no_command_line_of_the_local_section_ends_in_a_comment
+    commands = local_section.lines.select { |line| line.start_with?("    ") }
+
+    refute_empty commands
+    assert_empty commands.grep(/\s#(\s|$)/)
+  end
+
   private
 
   # The text of the README between the heading "Release from GitHub" and the next heading of its level. The files
   # are read as UTF-8 whatever the locale of the process is.
   def section
     @section ||= File.read(README, encoding: "UTF-8")[/^## Release from GitHub$.*?(?=^## |\z)/m].to_s
+  end
+
+  # The text of the README between the heading "Release from this Mac" and the next heading of its level.
+  def local_section
+    @local_section ||= File.read(README, encoding: "UTF-8")[/^## Release from this Mac$.*?(?=^## |\z)/m].to_s
+  end
+
+  # The local section with every run of white space made one space, for sentences that wrap.
+  def local_prose
+    local_section.gsub(/\s+/, " ")
   end
 
   # The section with each command that continues on the next line (a backslash at the end of the line) joined.

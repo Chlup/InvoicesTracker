@@ -13,7 +13,8 @@ drag-to-Applications disk image, signs, notarizes and staples the image, and
 verifies the image and the app. The version and build number come from the
 Xcode project; nothing is bumped, committed or tagged, and the DMG is not
 published anywhere. To build the DMG on GitHub, and to publish it, see
-[Release from GitHub](#release-from-github).
+[Release from GitHub](#release-from-github); to do the same from this Mac, see
+[Release from this Mac](#release-from-this-mac).
 
 ## Prerequisites
 
@@ -277,10 +278,10 @@ release again.
 
 ### Two warnings
 
-Only the workflow should create releases. The app reads the feed from the Latest
-release, so a release made by hand and marked Latest, without an `appcast.xml`,
-makes the update check of every installed copy fail, and the next deploy stops
-at it.
+Only the workflow and `Scripts/release-local.sh` should create releases. The app
+reads the feed from the Latest release, so a release made by hand and marked
+Latest, without an `appcast.xml`, makes the update check of every installed copy
+fail, and the next deploy stops at it.
 
 Anyone with write access can build their own branch with these secrets. The
 workflow stops unless it was started from `main` by someone with admin, maintain
@@ -296,7 +297,7 @@ certificate: `CODE_SIGN_IDENTITY=-`, manual signing, no team and no profile. The
 four suites that fail when an operation takes longer than 500 ms are left out,
 because GitHub's shared runners are slower than a Mac: `InvoiceListPerformanceTests`,
 `InvoiceNetIncomePerformanceTests`, `InvoiceRepositoryPerformanceTests` and
-`SearchPerformanceTests`. The local lane still runs them.
+`SearchPerformanceTests`. The `dmg` lane still runs them.
 
 The archive is signed with the Developer ID identity, from a temporary keychain
 with a random password that the run deletes at the end. Only the app target is
@@ -310,13 +311,151 @@ there the values come from the secrets of the `release` environment:
 `ASC_KEY_FILEPATH` is set by the workflow to the key file it writes from
 `ASC_KEY_P8`. Look at those secrets when the message appears in a run.
 
+## Release from this Mac
+
+`Scripts/release-local.sh` makes the release of the workflow "Release" on this
+Mac, for the times when no GitHub runner picks the job up. It takes what the
+workflow's form takes: it builds a branch as GitHub has it, leaves the signed,
+notarized DMG in `build/`, and with `--deploy` publishes the GitHub release and
+the update feed. It runs the lanes `release_dmg` and, for a deploy,
+`sparkle_feed`. Like the workflow it commits, pushes and bumps nothing. In
+Claude Code, `/release-local` asks for the inputs, checks them and runs the
+script once you confirm.
+
+### What it needs
+
+- All of the [Prerequisites](#prerequisites). `fastlane/.env` is looked for in
+  the checkout the script is in and then, for a worktree, in the repository's
+  main checkout. The `.env` and the `.p8` files beside it are linked into the
+  copy that is built, and the script never opens them.
+- A branch that has the lane `release_dmg`; to build an older branch, merge
+  `main` into it first.
+- The network. A release is built in a fresh copy of the branch, so nothing of
+  earlier builds is reused, and dmgbuild is installed from PyPI again each time.
+
+A deploy is checked as one on GitHub is (see [Starting a run](#starting-a-run)),
+and also needs:
+
+- `gh`, signed in (`gh auth login`) to an account that may write to the
+  repository;
+- the Sparkle private key in the login keychain, where
+  `generate_keys --account InvoicesTracker` put it;
+- the release scripts of your checkout (`Scripts/`, `fastlane/lib/`, `Gemfile`
+  and `Gemfile.lock`) as they are on `main` on GitHub;
+- no run of the workflow "Release" that is queued, waiting or going.
+
+### Running it
+
+From the root of the checkout:
+
+    Scripts/release-local.sh --version 1.7.0 --build 10
+    Scripts/release-local.sh --version 1.7.0 --build 10 --deploy --changelog "$(cat notes.md)"
+
+The options are the boxes of the workflow's form, with the rules of
+[Starting a run](#starting-a-run): `--branch` (`main` unless given),
+`--version`, `--build`, `--changelog`, `--skip-tests` and `--deploy`.
+`--commit SHA` refuses to build when the branch is no longer at that commit.
+`--help` lists them all.
+With `check` as its first word, and the same options, the script only says as
+JSON whether the release could be made. It builds nothing and does not read the
+keychain. `suggest-branches` prints branches to choose from, and
+`suggest-numbers --branch B` the version and build of a branch, both as JSON.
+
+macOS may ask two questions about keys, and they have different answers:
+
+- Whether `codesign` may use the Developer ID key: enter the login password and
+  choose Always Allow, as on [The first run](#the-first-run).
+- With `--deploy`, whether `security` may use the Sparkle key, which the script
+  reads at the start of the run: enter the login password and for this Sparkle
+  key choose Allow, never Always Allow. With Always Allow any program on the Mac
+  could read it without asking, and whoever has that key can sign an update that
+  installed copies accept. The script passes the key to its two lanes only, and
+  never prints it, writes it to a file or puts it on a command line.
+
+The question about the Sparkle key comes at the start of the run, so stay at the
+Mac until then; the one about `codesign`, if it comes, comes during the build.
+The script keeps the Mac and its display awake, but do not lock the screen while
+the tests run: they open windows, and one of them fails on a locked screen.
+Closing the lid or losing the network can stop the run; start it again. Only one
+local release runs at a time.
+
+### Tests
+
+The tests leave out the four timing suites, as on the runner. When tests fail,
+only those run once more, on their own, and the release goes on if all of them
+pass then. It stops if one fails again, if the test process crashed, and if the
+run failed without naming a failed test, as after a build error. The output
+names every test that needed the second run, and when they passed it says so in
+the line `Tests that needed a second run: …`.
+
+### What a run leaves
+
+The branch is checked out in a temporary git worktree under `build/`, which is
+removed however the run ends. Your checkout, its branch and what is not
+committed there stay as they are.
+
+The DMG is `build/InvoicesTracker-<version>-<build>.dmg` of your checkout.
+Unlike with the `dmg` lane, an earlier DMG of the same name stays there until
+the new one is complete. So take a DMG there for the new one only when the run
+named it: in its `DMG: ` line, or in the message that the update feed could not
+be made.
+
+The script's own lines start with `release-local: `. When everything is built,
+it names the commit, the version and build, and the DMG's path. It exits with 0
+when done, 1 when it failed, 2 for a command line that it cannot read, and 128
+plus the signal's number when it was stopped.
+
+A deploy puts the update feed in `build/feed/` and hands it to
+`Scripts/ci/publish-release.sh`, which publishes it as it does for the workflow
+and prints the address of the release.
+
+### When it fails
+
+Nothing is published before the line `release-local: publishing`, and Ctrl-C
+until then stops the run and removes the temporary copy. The release is also not
+published when your release scripts changed during the build, or git could not
+compare them: the DMG and `build/feed/` stay, and the output says how to publish
+them.
+
+If only the publishing fails, `build/feed/` stays, and this publishes it again
+from the root of the checkout:
+
+    GITHUB_REPOSITORY=Chlup/InvoicesTracker Scripts/ci/publish-release.sh build/feed
+
+After a failure the publish script removes only what this run made: the draft if
+the release is still a draft, and then the tag if it still points at the built
+commit and no published release uses it.
+Where it cannot tell, or a delete fails, a draft or a tag may be left, and its
+output says which and where to look, as in
+[When a deploy fails](#when-a-deploy-fails). Before you publish again, delete a
+draft or a tag that this run left, because the next publish stops at it. A
+release that was published is never touched.
+
+### What differs from the workflow
+
+- The author of the release on GitHub is your account, not
+  `github-actions[bot]`.
+- The app is built with the Xcode selected on the Mac (`xcode-select -p`). The
+  workflow selects Xcode 27.1.
+- Signing uses the login keychain, as in the `dmg` lane, not a temporary one.
+- Failed tests get the second run described above. The workflow has none.
+- The tests open windows on the Mac, and a locked screen makes one of them fail
+  in the second run too.
+- A branch without the lane `release_dmg` cannot be built this way.
+- A branch that adds or changes a file under `.github/workflows/` cannot be
+  deployed, as in the workflow, although your account could publish it.
+- Instead of checking who started the run, a deploy checks that `gh` may write
+  to the repository.
+
 ## Tests
 
     bundle exec rake test
 
 runs the unit tests of the helpers in `fastlane/lib/invoices_tracker/`, of
-`Scripts/release.sh` and `Scripts/ci/publish-release.sh`, and checks of the
-release workflow's file. Those checks run `actionlint` as well when it is
-installed (`brew install actionlint`); `.github/actionlint.yaml` tells it about
-the `xcode-27` runner label and the `queue` key, which its current version does
-not know yet.
+`Scripts/release.sh`, `Scripts/release-local.sh` and
+`Scripts/ci/publish-release.sh`, and checks of the lane `release_dmg`, of the
+skill `/release-local` and of the release workflow's file. The workflow checks
+run `actionlint` as well when it is installed (`brew install actionlint`);
+`.github/actionlint.yaml` tells it about the `xcode-27` runner label and the
+`queue` key, which its current version does not know yet. The check of
+`Scripts/release-local.sh` with `shellcheck` is skipped without it.

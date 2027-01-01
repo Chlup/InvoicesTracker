@@ -12,7 +12,8 @@ module InvoicesTracker
 
     # The suites that fail when an operation takes longer than 500 ms. GitHub's
     # shared runners are slower than Michal's Mac, so on CI they would fail
-    # without anything being wrong; the local lane still runs them.
+    # without anything being wrong. The dmg lane still runs them; release_dmg,
+    # the lane of a release made from a Mac, leaves them out as CI does.
     SKIPPED_TEST_SUITES = %w[
       InvoiceListPerformanceTests
       InvoiceNetIncomePerformanceTests

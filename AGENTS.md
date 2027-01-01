@@ -25,10 +25,15 @@ xcodebuild build -project InvoicesTracker.xcodeproj -scheme InvoicesTracker -con
 
 # Release: a signed, notarized DMG of the checked-out commit in build/ (the working copy must be clean)
 ./Scripts/release.sh [--skip-tests]    # runs: bundle exec fastlane dmg [skip_tests:true]
+# Release of a branch on GitHub, as the "Release" workflow makes it, from this Mac; only --deploy publishes
+./Scripts/release-local.sh --version X --build N [--branch B] [--skip-tests] [--deploy --changelog TEXT]
 bundle exec rake test                  # tests of the fastlane helpers, the release scripts and the workflow file
 ```
 
 The "Release" workflow (`.github/workflows/release.yml`, started by hand) builds the DMG on GitHub and can publish it with the Sparkle update feed: see `fastlane/README.md`, "Release from GitHub".
+
+`Scripts/release-local.sh` makes the same release from this Mac, for when no GitHub runner picks the job up: see
+`fastlane/README.md`, "Release from this Mac". Claude Code's skill for it is `/release-local`.
 
 `fastlane/README.md` documents the release prerequisites. `fastlane/.env` and `*.p8` hold the App Store Connect key:
 - never read them (`.claude/settings.json` denies it);
@@ -114,7 +119,7 @@ The code is layered, bottom to top:
 - **Updates** (`Updates/`). Sparkle 2 updates the app from the feed
   `https://github.com/Chlup/InvoicesTracker/releases/latest/download/appcast.xml`:
   - the feed URL must keep working for every installed version, so it never moves, and only the release workflow
-    publishes releases;
+    and `Scripts/release-local.sh` publish releases;
   - the public key (`SUPublicEDKey`) is committed. The appcast and every archive must be signed with its private half,
     which is never committed (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`);
   - Sparkle's keys are in the partial `InvoicesTracker-Info.plist` at the repository root. It also declares the

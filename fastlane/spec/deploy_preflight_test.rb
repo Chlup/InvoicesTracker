@@ -89,7 +89,8 @@ class InvoicesTrackerDeployPreflightTest < Minitest::Test
   end
 
   def test_a_latest_release_without_a_feed_stops_a_deploy
-    assert_equal ["the Latest release v1.0 has no appcast.xml — only the release workflow may publish releases"],
+    assert_equal ["the Latest release v1.0 has no appcast.xml — " \
+                  "only the release workflow and Scripts/release-local.sh may publish releases"],
                  errors(latest_release: latest(nil))
   end
 
@@ -231,7 +232,8 @@ class InvoicesTrackerDeployPreflightTest < Minitest::Test
 
     assert_equal [
       "the changelog is empty — a deploy needs release notes",
-      "the Latest release v1.0 has no appcast.xml — only the release workflow may publish releases",
+      "the Latest release v1.0 has no appcast.xml — " \
+      "only the release workflow and Scripts/release-local.sh may publish releases",
       "SUFeedURL is https://x, not #{FEED_URL}",
       "SUPublicEDKey does not match SPARKLE_PRIVATE_KEY — installed apps would reject this update"
     ], found
@@ -269,7 +271,8 @@ class InvoicesTrackerDeployPreflightTest < Minitest::Test
 
     assert_equal [
       "the release v1.7.0-10 already exists — choose a new build number",
-      "the Latest release v1.0 has no appcast.xml — only the release workflow may publish releases"
+      "the Latest release v1.0 has no appcast.xml — " \
+      "only the release workflow and Scripts/release-local.sh may publish releases"
     ], InvoicesTracker::DeployPreflight.branch_errors(facts(**broken))
     assert_equal [], InvoicesTracker::DeployPreflight.branch_errors(facts(changelog: ""))
   end

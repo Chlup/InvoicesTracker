@@ -41,4 +41,13 @@ class InvoicesTrackerReleaseDmgLaneTest < Minitest::Test
 
     assert_match(/^\s+test_failure: FastlaneCore::Interface::FastlaneTestFailure,$/, fastfile)
   end
+
+  # release_dmg asks GitHub on a Mac, where gh signs in otherwise than on the runner.
+  def test_a_question_to_github_that_fails_says_how_gh_signs_in_on_the_runner_and_on_a_mac
+    fastfile = File.read(File.join(REPO_ROOT, "fastlane", "Fastfile"), encoding: "UTF-8")
+    method = fastfile[/^def asking_github\(errors\)\n.*?^end$/m].to_s
+
+    assert_match(/GH_TOKEN/, method)
+    assert_match(/gh auth login/, method)
+  end
 end

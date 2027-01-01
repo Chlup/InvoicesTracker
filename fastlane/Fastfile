@@ -880,7 +880,7 @@ end
 def asking_github(errors)
   yield
 rescue RuntimeError, SystemCallError => e
-  errors << "GitHub could not be asked — #{e.message}; gh signs in with GH_TOKEN"
+  errors << "GitHub could not be asked — #{e.message}; gh signs in with GH_TOKEN, on a Mac with gh auth login"
   nil
 end
 

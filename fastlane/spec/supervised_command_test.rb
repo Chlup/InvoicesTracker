@@ -306,11 +306,17 @@ class InvoicesTrackerSupervisedCommandTest < Minitest::Test
     end
   end
 
-  # Runs `argv` in this process and stops it once the file `pid_file` is there, without a signal to this process.
+  # Runs `argv` in this process and stops it once the file `pid_file` is there, without a signal to this process. A
+  # command whose file does not appear in time is stopped as well, so that it cannot hang the test, which then fails.
   def stop_from_inside(argv, pid_file, env:)
     stops = SupervisedCommand::Stops.new
-    stopper = Thread.new { stops.note("TERM") if wait_until { File.exist?(pid_file) } }
+    stopper = Thread.new do
+      appeared = wait_until { File.exist?(pid_file) }
+      stops.note("TERM")
+      appeared
+    end
     assert_raises(SupervisedCommand::Stopped) { SupervisedCommand.run(argv, env: env, stops: stops) }
+    assert stopper.value, "the command did not start: there is no #{pid_file}"
   ensure
     stopper&.join
   end
