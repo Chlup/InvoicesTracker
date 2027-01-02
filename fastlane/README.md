@@ -434,9 +434,11 @@ the release is still a draft, and then the tag if it still points at the built
 commit and no published release uses it.
 Where it cannot tell, or a delete fails, a draft or a tag may be left, and its
 output says which and where to look, as in
-[When a deploy fails](#when-a-deploy-fails). Before you publish or deploy again,
-delete a draft or a tag that the failed publish left: both stop at it. A release
-that was published is never touched.
+[When a deploy fails](#when-a-deploy-fails). A script that is killed while it
+publishes (`kill -9`) can leave a draft, a tag or even the published release, and
+no word about it: look at the releases and the tags on GitHub then. Before you
+publish or deploy again, delete a draft or a tag that the failed publish left:
+both stop at it. A release that was published is never touched.
 
 ### What differs from the workflow
 

@@ -191,6 +191,14 @@ not be made, the DMG is"\./, report)
     assert_match(/links to the key files and no key/, report)
   end
 
+  # A kill ends the publish script before it can delete the draft and the tag, or say that it did not.
+  def test_the_report_says_what_a_run_that_was_killed_while_it_published_may_leave
+    report = section("## 5. Report")
+
+    assert_match(/killed while it published[^.]*no word[^.]*draft[^.]*tag[^.]*published release/, report)
+    assert_match(/Look at the releases and the tags on GitHub/, report)
+  end
+
   def test_the_report_names_the_tests_of_a_second_run_after_a_failure_too
     report = section("## 5. Report")
 

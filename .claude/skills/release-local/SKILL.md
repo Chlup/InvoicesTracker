@@ -198,6 +198,9 @@ second run, and what is left:
   publishing fails, repeat it with:`, and what the publish script says it
   deleted or left, such as a draft or a tag. `fastlane/README.md`, "When a
   deploy fails", explains it.
+- A run that was killed while it published ends with no word about what it left:
+  that can be a draft, a tag or even the published release. Look at the releases
+  and the tags on GitHub, and report what is there.
 
 Show a command that publishes, and run it only if the user then asks for it.
 

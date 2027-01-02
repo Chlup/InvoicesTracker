@@ -278,6 +278,11 @@ class InvoicesTrackerReleaseDocsTest < Minitest::Test
     assert_match(/next deploy deletes an earlier `build\/feed\/` once its checks have passed/, local_prose)
   end
 
+  # A kill ends the publish script before it can delete the draft and the tag, or say that it did not.
+  def test_the_local_section_says_what_a_kill_during_the_publishing_may_leave
+    assert_match(/killed while it publishes[^.]*draft[^.]*tag[^.]*published release[^.]*no word/, local_prose)
+  end
+
   # Two keys, two answers: codesign may keep asking nobody, the key of the update feed must ask every time.
   def test_the_local_section_says_which_key_is_allowed_for_good_and_which_never
     assert_match(/Developer ID key[^.]*Always Allow/, local_prose)
